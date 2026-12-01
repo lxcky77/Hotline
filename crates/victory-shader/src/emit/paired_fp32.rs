@@ -255,7 +255,10 @@ impl Lower<'_> {
         let mode = std::env::var_os("VICTORY_WAVE_PAIRS_FP32");
         let confirmed = match &mode {
             Some(mode) => mode == "non-ieee-rne-ftz",
-            None => super::super::paired_by_default_here(),
+            None => {
+                super::super::paired_by_default_here()
+                    || super::super::paired_fp32_fallback_here()
+            }
         };
         if !confirmed {
             return Err(refused(

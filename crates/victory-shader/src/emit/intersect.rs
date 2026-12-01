@@ -26,7 +26,7 @@
 //! Each lane reads only the dwords its node's kind needs: 28 for a 32-bit
 //! box node, 16 for a 16-bit one, 10 for a triangle.
 
-use super::{Attr, Bin, Fields, Inst, Lower, Operand, Reg, Term, V, Why, flags, pred};
+use super::{Attr, Bin, Cast, Fields, Inst, Lower, Operand, Reg, Term, V, Why, flags, pred};
 use crate::bvh;
 use crate::native::RootType;
 use crate::resource::BvhNodes;
@@ -39,7 +39,75 @@ thread_local! {
     /// and their directory.)
     pub(in crate::emit) static TEST_MEMORY: std::cell::Cell<Option<(u32, u64)>> =
         const { std::cell::Cell::new(None) };
+    /// The tests' way to translate with every node missed ([`bvh_miss`]).
+    pub(in crate::emit) static TEST_MISS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
+
+/// Whether a node test misses every node, by translation. With
+/// `VICTORY_HW_RT=1` (`hw_rt`) the title's builder is ours and never runs:
+/// the console-format structures are never written, and a loop left unlifted
+/// that walked them would read memory nobody filled (garbage nodes, a walk
+/// that may not end: a device removal, #3706). So it always misses, whatever
+/// the host's `USER_STRUCTURES` word says (`VICTORY_BVH_NO_HIT=0`).
+pub(in crate::emit) fn bvh_miss() -> bool {
+    #[cfg(test)]
+    if TEST_MISS.get() {
+        return true;
+    }
+    crate::emit::hw_rt()
+}
+
+thread_local! {
+    /// Whether the program being translated traces shadow rays
+    /// ([`occlusion_program`]); set by [`crate::emit::translate`] for each
+    /// container.
+    pub(in crate::emit) static OCCLUSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Notes whether `container` is a program of the title's shadow rays
+/// ([`OCCLUSION`]) for the duration of `f`.
+pub(in crate::emit) fn with_program_occlusion<R>(container: &[u8], f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OCCLUSION.set(self.0);
+        }
+    }
+    let _restore = Restore(OCCLUSION.replace(occlusion_program(container)));
+    f()
+}
+
+/// Whether a program's rays are shadow rays: `CS_RaytraceShadows_*` (the
+/// `_Mixed` variant, `0873f80dd84a3c5c`, among them). Such a program marks a
+/// ray occluded only when its walk ends on a triangle (it writes the ray's
+/// entry, with bit 15 set, on a hit and leaves it as it was otherwise), so
+/// without built structures every ray it traces counted as unshadowed and left
+/// a regular grid of white dots in shade. `VICTORY_SHADOW_RAYS_LIT=1`: as
+/// before, its rays miss too.
+pub(in crate::emit) fn occlusion_program(container: &[u8]) -> bool {
+    const NAME: &[u8] = b"CS_RaytraceShadows";
+    !shadow_rays_lit() && container.windows(NAME.len()).any(|w| w == NAME)
+}
+
+/// `VICTORY_SHADOW_RAYS_LIT=1`: shadow rays miss every node as other rays do
+/// while the structures are not built ([`occlusion_program`]).
+fn shadow_rays_lit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SHADOW_RAYS_LIT").is_some_and(|v| v == "1"))
+}
+
+/// The pointer a box of a shadow program gives as its one child while the
+/// structures are not built ([`OCCLUSION`]): a triangle (kind 0) one node
+/// past the structure's start, so in memory the structure holds (the
+/// program reads the triangle's flags itself) and not 0, which the title's
+/// walk takes for "no hit".
+const OCCLUDER: u32 = 8;
+
+/// Where along the ray the stand-in triangle is hit: just short of the ray's
+/// end, so past its start (which the walk takes as the least distance), and
+/// never at infinity.
+const OCCLUDER_AT: f32 = 0.996;
 
 /// Where the instruction's node is.
 #[derive(Clone, Copy)]
@@ -137,6 +205,21 @@ impl<'a> Lower<'a> {
             inverse: [f[7], f[8], f[9]],
         };
         let c = self.cur;
+        if bvh_miss() {
+            // Nothing is read and nothing is asked of the directory of title
+            // memory, so a walk ends at its first node ([`bvh_miss`]).
+            let (k4, k6, k7) = (self.s.m.i32(4), self.s.m.i32(6), self.s.m.i32(7));
+            let kind = self.s.m.bin(c, Bin::And, pointer, k7);
+            let pair = self.s.m.bin(c, Bin::And, pointer, k6);
+            let is_box = self.s.m.cmp(c, pred::EQ, pair, k4);
+            let is_triangle = self.s.m.cmp(c, pred::IULT, kind, k4);
+            let other = bvh::MISS.map(|f| self.s.m.i32(f.to_bits()));
+            let absent = self.bvh_absent(c, (is_box, is_triangle), ray.extent, other);
+            for (k, &r) in absent.iter().enumerate() {
+                self.write(inst, Reg::V(dst + k as u8), r, guard);
+            }
+            return Ok(());
+        }
         // Whether the title's structures were built (`USER_STRUCTURES`):
         // while not, no lane reads a node or looks for its copy.
         let built = {
@@ -208,10 +291,7 @@ impl<'a> Lower<'a> {
         // Kinds 6 and 7 (an instance, a procedural primitive): not known
         // what the console returns; the title's programs do not read it.
         let other = bvh::MISS.map(|f| self.s.m.i32(f.to_bits()));
-        // No structures: a box enters no child, anything else is missed.
-        let none = self.s.m.i32(bvh::NONE);
-        let absent: [V; 4] =
-            std::array::from_fn(|k| self.s.m.select(nothing, is_box, none, other[k]));
+        let absent = self.bvh_absent(nothing, (is_box, is_triangle), ray.extent, other);
         self.s.m.terminate(nothing, Term::Br(join));
         self.cur = box_block;
         let boxes = self.bvh_boxes(at, kind, &ray, sort);
@@ -242,6 +322,34 @@ impl<'a> Lower<'a> {
             self.write(inst, Reg::V(dst + k as u8), r, guard);
         }
         Ok(())
+    }
+
+    /// What a node test answers without structures, in `nothing`: `other` is
+    /// the miss of anything but a box.
+    fn bvh_absent(&mut self, nothing: usize, (is_box, is_triangle): (V, V), extent: V, other: [V; 4]) -> [V; 4] {
+        // No structures: a box enters no child, anything else is missed —
+        // except shadow-ray programs (`CS_RaytraceShadows*`, `OCCLUSION`),
+        // which answer as occluding geometry so shade does not show a grid of
+        // lit white dots while the structure builder is off.
+        let none = self.s.m.i32(bvh::NONE);
+        if OCCLUSION.get() {
+            let at = self.s.m.f32(OCCLUDER_AT.to_bits());
+            let t = self.s.m.bin(nothing, Bin::Mul, extent, at);
+            let far = self.s.m.f32(1e38f32.to_bits());
+            let near = self.s.m.cmp(nothing, pred::OLT, t, far);
+            let t = self.s.m.select(nothing, near, t, far);
+            let t = self.s.m.cast(nothing, Cast::Bitcast, t, self.s.t.i32);
+            let hit = [1.0f32, 0.25, 0.25].map(|f| self.s.m.i32(f.to_bits()));
+            let child = self.s.m.i32(OCCLUDER);
+            let boxes = [child, none, none, none];
+            let triangle = [t, hit[0], hit[1], hit[2]];
+            std::array::from_fn(|k| {
+                let leaf = self.s.m.select(nothing, is_triangle, triangle[k], other[k]);
+                self.s.m.select(nothing, is_box, boxes[k], leaf)
+            })
+        } else {
+            std::array::from_fn(|k| self.s.m.select(nothing, is_box, none, other[k]))
+        }
     }
 
     /// Title memory at `low`/`high` for a node's bytes: the raw view of the

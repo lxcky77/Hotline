@@ -103,6 +103,8 @@ pub mod validator;
 #[cfg(all(test, windows))]
 mod probe_tests;
 #[cfg(all(test, windows))]
+mod rayquery_tests;
+#[cfg(all(test, windows))]
 mod size_tests;
 #[cfg(all(test, windows))]
 mod valu_tests;
@@ -110,6 +112,8 @@ mod valu_tests;
 mod waterfall_tests;
 #[cfg(all(test, windows))]
 mod wave64_tests;
+#[cfg(all(test, windows))]
+mod wave64_paired_ext_tests;
 #[cfg(all(test, windows))]
 mod sky_lds_tests;
 mod wave;
@@ -124,7 +128,7 @@ pub use lower::{LDS_ONLY_DEFAULT, LdsOnly, host_settings, lds_only, lds_switch_s
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
-    SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, USER_DATA_SPACE, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE, USER_ROOT_ADDRESS, USER_STRUCTURES, USER_PIXEL_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+    SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, SLOT_TLAS_BASE, SLOT_TLAS_MAX, USER_DATA_SPACE, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE, USER_ROOT_ADDRESS, USER_STRUCTURES, USER_PIXEL_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
     raw_views, set_raw_views, set_view_heap_limit, view_heap_limit,
 };
 
@@ -184,6 +188,97 @@ pub fn group_sync() -> u8 {
         Some("1") => 1,
         _ => 2,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`hw_rt`], for its thread only.
+    pub(crate) static TEST_HW_RT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `VICTORY_HW_RT=1` (off by default; being measured): hardware ray tracing.
+/// The console's traversal loops of the title's ray-tracing compute programs
+/// (`image_bvh64_intersect_ray`, `image_bvh_intersect_ray` pairs) are lifted
+/// to DXR 1.1 `RayQuery` where every value they leave behind is accounted for
+/// (`lower/rayquery.rs`); a loop that is not keeps the software traversal
+/// (`intersect.rs`). The host builds the acceleration structures from the
+/// title's `XboxBvhBuilder` calls (`victory-gpu` `hwrt.rs`) and reads this
+/// same variable (`victory_gpu::hwrt::requested`). Not with
+/// `VICTORY_BVH_BUILDER=1` (the host keeps hardware RT and says so). Part of
+/// the translation: the shader cache keys on it. (Ported from
+/// Leslie-d-a/VIctory-NVIDIA-HWRT 570a7f7c/61e389e0; original by dakisback2
+/// 85b0b11b, ecc49d5b and 72f8316a.)
+pub fn hw_rt() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_HW_RT.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_HW_RT").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`hw_rt_lift`], for its thread only.
+    pub(crate) static TEST_HW_RT_LIFT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `VICTORY_HW_RT_LIFT=0` (diagnostic, #3706; unset or any other value: the
+/// loops are lifted as before): with [`hw_rt`], no traversal loop is lifted
+/// to `RayQuery`, so every ray takes the software walk's forced miss
+/// ([`bvh_miss`]), while the host keeps everything else of the hardware path
+/// (the HLE builder, bottom/top level builds and refits, the instances'
+/// remap, the index/vertex copies). It tells a device removal in the
+/// structure building from one in the lifted traversal. The loops are still
+/// found and counted (`lifted 0 of N`, reason `VICTORY_HW_RT_LIFT=0`). Part of
+/// the translation: the shader cache keys on it when set to 0.
+pub fn hw_rt_lift() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_HW_RT_LIFT.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var_os("VICTORY_HW_RT_LIFT").is_some_and(|v| v == "0"))
+}
+
+/// What became of a compute program's ray queries with [`hw_rt`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RayQueries {
+    /// Root `RaytracingAccelerationStructure` SRVs of the lifted queries:
+    /// `(tlas_root_slot, table_root_slot, table_dword)`, `tlas_root_slot` in
+    /// `SLOT_TLAS_BASE..=SLOT_TLAS_MAX` (also in `root_srvs`). The host binds
+    /// there the host structure of the console structure whose address is in
+    /// the buffer descriptor at dword `table_dword` of the table of root
+    /// parameter `table_root_slot`.
+    pub tlas_srvs: Vec<(u8, u8, u32)>,
+    /// Traversal loops found: per-lane (`image_bvh64_intersect_ray`), and
+    /// wave-shared pairs (`image_bvh_intersect_ray`).
+    pub found: [u16; 2],
+    /// Of those, lifted to `RayQuery` (the others keep the software walk).
+    pub lifted: [u16; 2],
+    /// Why the first loop not lifted was not (short).
+    pub why: Option<String>,
+}
+
+impl RayQueries {
+    /// Traversal loops found.
+    pub fn found(&self) -> u32 {
+        u32::from(self.found[0]) + u32::from(self.found[1])
+    }
+
+    /// Of those, lifted.
+    pub fn lifted(&self) -> u32 {
+        u32::from(self.lifted[0]) + u32::from(self.lifted[1])
+    }
+}
+
+/// Whether a ray's node test misses every node, whatever the host's word on
+/// the structures (`USER_STRUCTURES`) says: with hardware ray tracing
+/// ([`hw_rt`], `VICTORY_HW_RT=1`) the title's builder never runs, so a loop
+/// left unlifted would otherwise walk console structures that are never
+/// written. Part of the translation: [`hw_rt`]'s cache key covers it.
+pub fn bvh_miss() -> bool {
+    lower::intersect::bvh_miss()
 }
 
 /// Whether buffer atomics of the ray-tracing structure builder stand between
@@ -359,6 +454,9 @@ pub struct HostShader {
     pub root_indexed_views: Vec<crate::resource::RootIndexedView>,
     /// Dispatch two host groups along X for each original group.
     pub split_console_group: bool,
+    /// With [`hw_rt`]: its ray queries (empty otherwise, and for programs
+    /// without any).
+    pub ray_queries: RayQueries,
 }
 
 impl HostShader {
@@ -398,12 +496,13 @@ pub struct UserData {
 /// already translated came out changed (an extra evaluation in each), for
 /// the sake of 9 that did not translate.
 pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
-    match translate_plain(container) {
+    // (whether its rays are shadow rays: occluded while the structures are not built)
+    lower::intersect::with_program_occlusion(container, || match translate_plain(container) {
         Err(ShaderError::Unsupported { what, .. }) if what == lower::FIRST_HALF => {
             lower::with_first_half_pairs(|| translate_plain(container))
         }
         other => other,
-    }
+    })
 }
 
 mod water_tile_append;
@@ -704,6 +803,18 @@ fn emit_forms(
     let wave32_compute =
         native.stage == HwStage::Cs && native.wave64 && lower::host_max_wave() == 32;
     let listed = WAVE_PAIRS_HERE.get();
+    // (hardware ray tracing: a program with a lifted query is taken as it is, in the host's
+    // own waves; the paired form does not lift, `rayquery.rs`)
+    let lifts = |r: &Result<(HostShader, Option<u32>), ShaderError>| {
+        matches!(r, Ok((s, wave)) if s.ray_queries.lifted() > 0 && *wave != Some(64))
+    };
+    if listed && wave32_compute && hw_rt() && hw_rt_lift() && !res.bvh.is_empty() {
+        let first = emit_program(c, native, p, st, io, res);
+        if lifts(&first) {
+            return first.map(|(shader, _)| shader);
+        }
+        lower::take_needs();
+    }
     if listed && wave32_compute {
         let was = PAIRED_BY_DEFAULT_HERE.replace(PAIRS_CHECKED_HERE.get());
         let tried = paired(c, native, p);
@@ -719,6 +830,9 @@ fn emit_forms(
         lower::take_needs();
     }
     let original = emit_program(c, native, p, st, io, res);
+    if lifts(&original) {
+        return original.map(|(shader, _)| shader);
+    }
     // A console wave64 compute program on a host of 32-lane waves that
     // still needs 64 lanes, or whose cross-lane code sits where not every
     // lane runs: once more with its early-outs left out
@@ -982,6 +1096,26 @@ fn emit_forms(
         }
         other => other,
     };
+    let still_wave64 = matches!(&original, Ok((_, Some(64))))
+        || matches!(
+            &original,
+            Err(ShaderError::Unsupported { what, .. })
+                if lower::needs_every_lane(what) || *what == lower::LANE_MASK
+        );
+    if still_wave64 && wave32_compute && !listed && !pairs_on && paired_fallback_eligible(native, p) {
+        let fp32_fb = wave_pairs_fp32_fallback_on()
+            && matches!(native.io, crate::native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 64);
+        let again = with_paired_fp32_fallback_here(fp32_fb, || paired(c, native, p));
+        if std::env::var_os("VICTORY_WAVE_WHY").is_some() {
+            match &again {
+                Ok((_, wave)) => eprintln!("WAVE64-RETRY paired Wave64 (refused fallback): wave {wave:?}"),
+                Err(e) => eprintln!("WAVE64-RETRY paired Wave64 (refused fallback): {e}"),
+            }
+        }
+        if matches!(&again, Ok((_, wave)) if *wave != Some(64)) {
+            return again.map(|(shader, _)| shader);
+        }
+    }
     // cool_fox 8cc31ab3 refuses a program still in wave64 form on a 32-lane host.
     // Off unless `VICTORY_WAVE64_REFUSE=1`: such a program is kept as fx-avz-nv7
     // translates it (`WaveSize(64)`), which the driver takes or refuses itself.
@@ -1124,6 +1258,159 @@ fn wave_pairs_on() -> bool {
     std::env::var_os("VICTORY_WAVE_PAIRS").is_some_and(|v| v == "1")
 }
 
+thread_local! {
+    static WAVE_PAIRS_LDS_RTN_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static WAVE_PAIRS_MULTI_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static WAVE_PAIRS_MULTI_CAS_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static WAVE_PAIRS_FP32_FALLBACK_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static WAVE_PAIRS_UNIFORM_BARRIERS_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static PAIRED_FP32_FALLBACK_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Opt-in (default off): paired Wave64 support for strided `ds_*2st64_b32`, returning LDS
+/// atomics (`ds_*_rtn_*`) and `ds_cmpst_rtn_b32`, plus paired fallback for single-wave (64-lane)
+/// compute programs still stuck at WaveSize(64).
+pub(crate) fn wave_pairs_lds_rtn_on() -> bool {
+    WAVE_PAIRS_LDS_RTN_HERE
+        .get()
+        .unwrap_or_else(|| std::env::var_os("VICTORY_WAVE_PAIRS_LDS_RTN").is_some_and(|v| v == "1"))
+}
+
+/// Opt-in (default off): multi-wave (`threads > 64`) converged-barrier paired Wave64 (including
+/// 0-LDS 1-D `wave_base` for 32 KiB LDS programs and safe trampoline loop limits) for compute
+/// programs without LDS compare-exchange (`ds_cmpst_rtn_b32`).
+pub(crate) fn wave_pairs_multi_on() -> bool {
+    WAVE_PAIRS_MULTI_HERE
+        .get()
+        .unwrap_or_else(|| std::env::var_os("VICTORY_WAVE_PAIRS_MULTI").is_some_and(|v| v == "1"))
+}
+
+/// Opt-in (default off): multi-wave (`threads > 64`) converged-barrier paired Wave64 for compute
+/// programs that also use LDS compare-exchange (`ds_cmpst_rtn_b32`).
+pub(crate) fn wave_pairs_multi_cas_on() -> bool {
+    WAVE_PAIRS_MULTI_CAS_HERE
+        .get()
+        .unwrap_or_else(|| std::env::var_os("VICTORY_WAVE_PAIRS_MULTI_CAS").is_some_and(|v| v == "1"))
+}
+
+/// Opt-in (default off): single-wave (64-lane) paired Wave64 refused fallback with ordered
+/// non-IEEE RNE/FTZ FP32 reduction replay (subject to `mode_change_touches_fp32 == false` and
+/// exact-float replay verification).
+pub(crate) fn wave_pairs_fp32_fallback_on() -> bool {
+    WAVE_PAIRS_FP32_FALLBACK_HERE
+        .get()
+        .unwrap_or_else(|| std::env::var_os("VICTORY_WAVE_PAIRS_FP32_FALLBACK").is_some_and(|v| v == "1"))
+}
+
+/// Opt-in (default off): multi-wave (`threads > 64`, non-CAS) paired Wave64 allowing `s_barrier`
+/// inside branches/loops whose controlling branch conditions are statically proven group-uniform.
+pub(crate) fn wave_pairs_uniform_barriers_on() -> bool {
+    WAVE_PAIRS_UNIFORM_BARRIERS_HERE
+        .get()
+        .unwrap_or_else(|| std::env::var_os("VICTORY_WAVE_PAIRS_UNIFORM_BARRIERS").is_some_and(|v| v == "1"))
+}
+
+pub(crate) fn paired_fp32_fallback_here() -> bool {
+    PAIRED_FP32_FALLBACK_ACTIVE.get()
+}
+
+fn with_paired_fp32_fallback_here<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PAIRED_FP32_FALLBACK_ACTIVE.set(self.0);
+        }
+    }
+    let _restore = Restore(PAIRED_FP32_FALLBACK_ACTIVE.replace(on));
+    f()
+}
+
+pub(crate) fn paired_lds_ext_allowed() -> bool {
+    wave_pairs_lds_rtn_on()
+        || wave_pairs_multi_on()
+        || wave_pairs_multi_cas_on()
+        || wave_pairs_uniform_barriers_on()
+}
+
+pub(crate) fn paired_multi_allowed(p: &ir::Program) -> bool {
+    let has_cas = p
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .any(|i| i.name() == "ds_cmpst_rtn_b32");
+    if has_cas {
+        wave_pairs_multi_cas_on()
+    } else {
+        wave_pairs_multi_on() || wave_pairs_uniform_barriers_on()
+    }
+}
+
+pub(crate) fn paired_uniform_barriers_allowed(p: &ir::Program) -> bool {
+    wave_pairs_uniform_barriers_on()
+        && !p
+            .blocks
+            .iter()
+            .flat_map(|b| &b.insts)
+            .any(|i| i.name() == "ds_cmpst_rtn_b32")
+}
+
+fn paired_fallback_eligible(native: &NativeProgram, p: &ir::Program) -> bool {
+    let crate::native::StageIo::Cs(cs) = native.io else {
+        return false;
+    };
+    let threads = cs.threads.iter().product::<u32>();
+    if threads == 64 {
+        wave_pairs_lds_rtn_on() || wave_pairs_fp32_fallback_on()
+    } else if threads > 64 {
+        paired_multi_allowed(p)
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn with_wave_pairs_wave3<R>(
+    fp32_fallback: Option<bool>,
+    uniform_barriers: Option<bool>,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<bool>, Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WAVE_PAIRS_FP32_FALLBACK_HERE.set(self.0);
+            WAVE_PAIRS_UNIFORM_BARRIERS_HERE.set(self.1);
+        }
+    }
+    let _restore = Restore(
+        WAVE_PAIRS_FP32_FALLBACK_HERE.replace(fp32_fallback),
+        WAVE_PAIRS_UNIFORM_BARRIERS_HERE.replace(uniform_barriers),
+    );
+    f()
+}
+
+#[cfg(test)]
+pub(crate) fn with_wave_pairs_ext<R>(
+    lds_rtn: Option<bool>,
+    multi: Option<bool>,
+    multi_cas: Option<bool>,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<bool>, Option<bool>, Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WAVE_PAIRS_LDS_RTN_HERE.set(self.0);
+            WAVE_PAIRS_MULTI_HERE.set(self.1);
+            WAVE_PAIRS_MULTI_CAS_HERE.set(self.2);
+        }
+    }
+    let _restore = Restore(
+        WAVE_PAIRS_LDS_RTN_HERE.replace(lds_rtn),
+        WAVE_PAIRS_MULTI_HERE.replace(multi),
+        WAVE_PAIRS_MULTI_CAS_HERE.replace(multi_cas),
+    );
+    f()
+}
+
 // Paired lanes from PR #854 (PiloteCode), including the per-wave CFG used by 840243e2.
 fn paired(
     c: &Container,
@@ -1155,8 +1442,15 @@ fn paired(
             what: "paired Wave64 requires a single-entry wave prologue",
         });
     }
+    let lds_ext = paired_lds_ext_allowed();
+    let multi_allowed = threads > 64 && paired_multi_allowed(p);
     let lds = cs.lds_bytes();
-    if lds + 4 * u32::from(threads > 64) > 32 * 1024 {
+    let lds_limit_exceeded = if multi_allowed {
+        lds > 32 * 1024
+    } else {
+        lds + 4 * u32::from(threads > 64) > 32 * 1024
+    };
+    if lds_limit_exceeded {
         return Err(ShaderError::Unsupported {
             offset: 0,
             what: "paired Wave64 exceeds the compute group shared-memory limit",
@@ -1165,9 +1459,14 @@ fn paired(
     let insts = || p.blocks.iter().flat_map(|b| &b.insts);
     let accesses_lds = insts().any(lower::accesses_lds);
     if accesses_lds
-        && (lds == 0 || insts().filter(|i| lower::accesses_lds(i)).any(|i| {
-            !lower::supports_paired_lds(i.name())
-        }))
+        && (lds == 0
+            || insts().filter(|i| lower::accesses_lds(i)).any(|i| {
+                if lds_ext {
+                    !lower::supports_paired_lds_ext(i.name())
+                } else {
+                    !lower::supports_paired_lds(i.name())
+                }
+            }))
     {
         return Err(ShaderError::Unsupported {
             offset: 0,
@@ -1176,7 +1475,7 @@ fn paired(
     }
     let waits = accesses_lds || insts().any(|i| i.name() == "s_barrier");
     // Independently progressing waves cannot rendezvous after a divergent exit.
-    if (threads > 64 && p.blocks.len() > 1 && waits)
+    if (threads > 64 && p.blocks.len() > 1 && waits && !multi_allowed)
         || (group_sync() == 0 && (threads > 64 || waits))
     {
         return Err(ShaderError::Unsupported {
@@ -1200,6 +1499,16 @@ fn paired(
         }
         wide.extend(lanes);
     };
+    if threads > 64 && p.blocks.len() > 1 && waits {
+        let verified = if paired_uniform_barriers_allowed(p) {
+            lower::converged_multi_wave_uniform_barriers(p, &st, lds)
+        } else {
+            lower::converged_multi_wave_paired(p, &st)
+        };
+        if let Err(what) = verified {
+            return Err(ShaderError::Unsupported { offset: 0, what });
+        }
+    }
     let io = io::raise(p, native)?;
     let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
     lower::with_paired_lanes(|| emit_program(c, native, p, &st, &io, &res))
@@ -1311,6 +1620,7 @@ fn emit_program(
         root_uavs: l.root_uavs,
         root_indexed_views: res.root_indexed_views.clone(),
         split_console_group: st.split_console_group,
+        ray_queries: RayQueries { tlas_srvs: l.tlas_srvs, ..l.ray_queries },
     };
     Ok((shader, wave_size))
 }
@@ -2084,6 +2394,7 @@ mod tests {
             }
         };
         let ps = super::HostShader {
+            ray_queries: Default::default(),
             stage: crate::HwStage::Ps,
             dxil: constant_color(),
             user_data: Vec::new(),
@@ -2097,6 +2408,7 @@ mod tests {
         };
         let file = |var: &str, stage| {
             std::env::var(var).ok().map(|p| super::HostShader {
+                ray_queries: Default::default(),
                 stage,
                 dxil: std::fs::read(p).unwrap(),
                 user_data: Vec::new(),
@@ -2843,6 +3155,7 @@ mod tests {
             return;
         };
         let cs = super::HostShader {
+            ray_queries: Default::default(),
             stage: super::HwStage::Cs,
             dxil,
             user_data: l.user_data,
@@ -2997,6 +3310,7 @@ mod tests {
         #[cfg(windows)]
         if let Ok(host) = super::host::Host::new(false) {
             let cs = super::HostShader {
+                ray_queries: Default::default(),
                 stage: super::HwStage::Cs,
                 dxil,
                 user_data: l.user_data,
@@ -3414,6 +3728,7 @@ mod barycentric_tests {
         }
         s.m.terminate(s.entry, Term::Ret);
         let vs = HostShader {
+            ray_queries: Default::default(),
             stage: HwStage::Vs,
             dxil: s.finish(),
             user_data: Vec::new(),

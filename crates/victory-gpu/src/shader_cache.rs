@@ -106,6 +106,32 @@ fn build() -> [u8; 32] {
             bytes.extend_from_slice(value.as_encoded_bytes());
             bytes.push(0);
         }
+        // Opt-in paired Wave64 extensions & raster shadow-ray toggle, only when set (default off).
+        for name in [
+            "VICTORY_WAVE_PAIRS_LDS_RTN",
+            "VICTORY_WAVE_PAIRS_MULTI",
+            "VICTORY_WAVE_PAIRS_MULTI_CAS",
+            "VICTORY_WAVE_PAIRS_FP32_FALLBACK",
+            "VICTORY_WAVE_PAIRS_UNIFORM_BARRIERS",
+            "VICTORY_SHADOW_RAYS_LIT",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(b'=');
+                bytes.extend_from_slice(value.as_encoded_bytes());
+                bytes.push(0);
+            }
+        }
+        // Hardware ray tracing (`VICTORY_HW_RT=1`): traversal loops lifted to
+        // `RayQuery`, the others missing every node (`bvh_miss`). Only when on.
+        if victory_shader::emit::hw_rt() {
+            bytes.extend_from_slice(b"VICTORY_HW_RT=1\0");
+            // `VICTORY_HW_RT_LIFT=0` (diagnostic): no loop lifted. Only when
+            // set, so the lifted translations keep their key.
+            if !victory_shader::emit::hw_rt_lift() {
+                bytes.extend_from_slice(b"VICTORY_HW_RT_LIFT=0\0");
+            }
+        }
         // And which clean-up passes ran over the translated code.
         bytes.extend_from_slice(&victory_shader::emit::shader_opt().to_le_bytes());
         bytes
@@ -306,6 +332,12 @@ fn root_type(code: u32) -> RootType {
     }
 }
 
+/// With `VICTORY_HW_RT=1`: the ray queries' record after the rest, none for
+/// a program without any (so the entries of every other one are as before).
+fn has_ray_queries(q: &victory_shader::emit::RayQueries) -> bool {
+    *q != victory_shader::emit::RayQueries::default()
+}
+
 /// Little-endian words and length-prefixed lists.
 fn encode(s: &HostShader) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
@@ -361,6 +393,20 @@ fn encode(s: &HostShader) -> Vec<u8> {
         ] {
             word(&mut out, value);
         }
+    }
+    let q = &s.ray_queries;
+    if has_ray_queries(q) {
+        word(&mut out, q.tlas_srvs.len() as u32);
+        for &(tlas, table, dword) in &q.tlas_srvs {
+            word(&mut out, u32::from(tlas));
+            word(&mut out, u32::from(table));
+            word(&mut out, dword);
+        }
+        word(&mut out, u32::from(q.found[0]) | u32::from(q.found[1]) << 16);
+        word(&mut out, u32::from(q.lifted[0]) | u32::from(q.lifted[1]) << 16);
+        let why = q.why.as_deref().unwrap_or("");
+        word(&mut out, why.len() as u32);
+        out.extend(why.as_bytes());
     }
     out
 }
@@ -435,6 +481,24 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
             shift: u8::try_from(r.word()?).ok().filter(|&s| s < 32)?,
         });
     }
+    let mut ray_queries = victory_shader::emit::RayQueries::default();
+    if !r.0.is_empty() {
+        let n = r.word()?;
+        for _ in 0..n {
+            ray_queries.tlas_srvs.push((
+                u8::try_from(r.word()?).ok()?,
+                u8::try_from(r.word()?).ok()?,
+                r.word()?,
+            ));
+        }
+        let (found, lifted) = (r.word()?, r.word()?);
+        ray_queries.found = [found as u16, (found >> 16) as u16];
+        ray_queries.lifted = [lifted as u16, (lifted >> 16) as u16];
+        let why = r.list()?;
+        if !why.is_empty() {
+            ray_queries.why = Some(String::from_utf8(why).ok()?);
+        }
+    }
     r.0.is_empty().then_some(HostShader {
         stage,
         dxil,
@@ -446,6 +510,7 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         root_uavs,
         root_indexed_views,
         split_console_group,
+        ray_queries,
     })
 }
 
@@ -457,6 +522,7 @@ mod tests {
         HostShader {
             stage: HwStage::Cs,
             split_console_group: true,
+            ray_queries: Default::default(),
             dxil: b"DXBC and the rest".to_vec(),
             user_data: vec![UserData {
                 index: 8,
@@ -482,6 +548,23 @@ mod tests {
                 shift: 5,
             }],
         }
+    }
+
+    #[test]
+    fn a_program_with_ray_queries_comes_back_with_them_and_one_without_as_before() {
+        let plain = shader();
+        let mut lifted = shader();
+        lifted.ray_queries = victory_shader::emit::RayQueries {
+            tlas_srvs: vec![(victory_shader::emit::SLOT_TLAS_BASE, 1, 16)],
+            found: [3, 1],
+            lifted: [2, 0],
+            why: Some("bvh32: orphan inner/unpaired bvh32".to_owned()),
+        };
+        let bytes = encode(&lifted);
+        let back = decode(&bytes).expect("decoded");
+        assert_eq!(back.ray_queries, lifted.ray_queries);
+        assert_eq!(decode(&encode(&plain)).expect("decoded").ray_queries, Default::default());
+        assert!(decode(&bytes[..bytes.len() - 1]).is_none(), "a cut record is no entry");
     }
 
     #[test]

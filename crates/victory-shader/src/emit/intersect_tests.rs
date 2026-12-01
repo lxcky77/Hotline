@@ -37,7 +37,7 @@ const BEFORE: [u32; 4] = [1, 2, 3, 4];
 
 /// How the program names the nodes' memory.
 #[derive(Clone, Copy, PartialEq)]
-enum Descriptor {
+pub(super) enum Descriptor {
     /// The buffer's descriptor from the table.
     Table,
     /// Numbers, as the title builds it: dwords 0 and 1 (the base address
@@ -48,12 +48,12 @@ enum Descriptor {
 
 /// The descriptor the title builds for the 64-bit form: the whole address
 /// space, sorted boxes, barycentrics returned.
-const WHOLE: Descriptor = Descriptor::Numbers(0, bvh::BOX_SORT);
+pub(super) const WHOLE: Descriptor = Descriptor::Numbers(0, bvh::BOX_SORT);
 
 /// The program: per thread, the record's twelve operand dwords in v1-v12,
 /// the instruction's result in v13-v16 (under a lane mask of the threads
 /// whose record says so), stored to the UAV at 16 bytes a thread.
-fn program(wide: bool, descriptor: Descriptor) -> Vec<u32> {
+pub(super) fn program(wide: bool, descriptor: Descriptor) -> Vec<u32> {
     let mut w = vec![
         0xBE85_0380, // s_mov_b32 s5, 0
         0xF408_0202,
@@ -115,7 +115,7 @@ fn program(wide: bool, descriptor: Descriptor) -> Vec<u32> {
     w
 }
 
-fn native(words: &[u32]) -> NativeProgram {
+pub(super) fn native(words: &[u32]) -> NativeProgram {
     let table = |kind, at| UsedResource {
         kind,
         root: RootType::Table,
@@ -185,6 +185,7 @@ pub(super) fn build_compute_shader(
         mesh_stride: 0,
     })?;
     let shader = HostShader {
+        ray_queries: Default::default(),
         stage: HwStage::Cs,
         dxil: lowered.dxil,
         user_data: lowered.user_data,
@@ -749,4 +750,22 @@ fn a_structure_that_returns_triangle_ids_is_refused_by_name() {
         }
         other => panic!("{:?}", other.map(|_| ())),
     }
+}
+
+/// Shadow-ray programs are told by name: the shadow programs, not the other
+/// tracers (reflections, probes, the collision rays).
+#[test]
+fn shadow_ray_programs_are_told_by_name() {
+    use super::lower::intersect::{OCCLUSION, occlusion_program};
+    assert!(occlusion_program(b"..CS_RaytraceShadows_Mixed_22f3acbc_Wrapped.."));
+    assert!(!occlusion_program(b"..CS_RaytraceVBuffer_0a1b2c3d_Wrapped.."));
+    assert!(!occlusion_program(b"..CS_ScreenProbes_TraceRays_BVH.."));
+    assert!(!occlusion_program(b"..CS_CollisionRaytraced.."));
+    assert!(!occlusion_program(b"..CS_RayMiss_de6b91a6_Wrapped.."));
+    // Shadow-ray occlusion lowering emits valid DXIL when OCCLUSION is active.
+    let prev = OCCLUSION.replace(true);
+    let built = build(true, WHOLE);
+    OCCLUSION.set(prev);
+    let (shader, _) = built.expect("shadow-ray occlusion lowers and validates");
+    assert!(!shader.dxil.is_empty());
 }

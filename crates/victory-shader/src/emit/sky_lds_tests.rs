@@ -61,6 +61,7 @@ fn lowered_now(native: &NativeProgram, switches: (bool, bool)) -> (Option<u32>, 
     lower::TEST_HOST_WAVE.set(wave);
     let lowered = lowered.expect("lower");
     let shader = HostShader {
+        ray_queries: Default::default(),
         stage: HwStage::Cs,
         dxil: lowered.dxil,
         user_data: lowered.user_data,
