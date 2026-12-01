@@ -212,6 +212,9 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     d3d12_runtime::choose();
     victory_core::logging::init("info");
+    // Before Streamline, D3D12, or other DLLs can fragment [4 GiB, 2^37).
+    #[cfg(windows)]
+    victory_hle::modules::xmem::reserve_title_spare();
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
