@@ -1,180 +1,131 @@
-# Mangrove
+<p align="center">
+  <img src="docs/art/hotline-banner.svg" alt="Hotline — NVIDIA-First Hardware-Tuned Compatibility Layer" width="100%">
+</p>
 
-*Many contributors' work, rooted together.*
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0b132b?style=for-the-badge&logo=windows&logoColor=1EE6FF" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/Backend-Direct3D%2012%20%7C%20SM%206.6-140D29?style=for-the-badge&color=FF2A85" alt="Direct3D 12 SM 6.6">
+  <img src="https://img.shields.io/badge/Target-NVIDIA%20RTX%20%2B%20Hybrid%20CPU-0b132b?style=for-the-badge&logo=nvidia&logoColor=76B900" alt="NVIDIA RTX + Hybrid CPU">
+  <img src="https://img.shields.io/badge/Language-Rust-140D29?style=for-the-badge&logo=rust&logoColor=FF8C42" alt="Rust">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-0b132b?style=for-the-badge&color=1EE6FF" alt="GPL-3.0">
+</p>
 
-Mangrove is a performance-focused fork of
-[VIctory](https://github.com/Marvisak/VIctory) (upstream, by Marvisak and
-contributors). It tracks the NVIDIA line,
-[trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA),
-and carries ports from many other forks (see [CREDITS.md](CREDITS.md)).
+# Hotline
 
-It is a research and preservation emulator project: a compatibility layer that
-runs a console title natively on Windows. **It ships no game files.** You
-need your own legally obtained copy. Mangrove is an independent project; its
-name and artwork use no third-party trademarks or logos.
+**Hotline** is an NVIDIA-first, hardware-tuned Windows compatibility layer built in Rust with a Direct3D 12 backend, an RDNA2-to-DXIL shader compiler, and a topology-aware multi-threaded runtime.
 
-`Play-mangrove.cmd` and `Play-mangrove-16gb.cmd` turn on a Discord activity by
-default. It shows the title's name and icon, which belong to their owners, with
-"Playing on Mangrove" when hovering over the icon. Mangrove is unofficial and
-not affiliated with or endorsed by them. To turn it off, put `0` in
-`play-coolfox/discord-app-id.local.txt`.
+> **Strict clean-room policy:** Hotline **ships no game files, proprietary assets, or vendor DLLs**. You must supply your own legally obtained copy of any title you run. Hotline is an independent open-source project licensed under **GPL-3.0**; its name and vector artwork use no third-party trademarks or logos. See [CREDITS.md](CREDITS.md) for full upstream acknowledgements.
 
-## What is different from upstream
+---
 
-- **Launchers tuned for an RTX 5080** (Series S mode by default), plus a
-  16 GB-RAM launcher.
-- **A measured A/B method** ([docs/HOW-WE-MEASURE.md](docs/HOW-WE-MEASURE.md)):
-  teleport to a fixed spot, fixed time of day, nudge the idle camera, sample
-  many frames, compare median **ms/frame** and **us/draw** (not single fps
-  readings). Live switches are flipped ON/OFF in cycles in one session;
-  launch-only switches get relaunch pairs. Picture-affecting changes need a
-  human look.
-- **F8 mod menu**: key rebinding, overlay, presets, teleport spots, live
-  switches (also reachable from a local control port for scripts).
-- **Native 1:1 mouse aiming and seat-based vehicle controls** (port of
-  trustno1 #1356).
-- **Memory and CPU work**: lazy landing with a `keep_ahead` stale-read fix,
-  journal batching, a staging limit, a sweep for 8 GB cards, and
-  `WATCH_LARGE_XMEM` off by default (it caused ground flicker).
+## Engineering Philosophy: Flagship First, Then Every PC
 
-- **Cold-start pipeline work** (0.3.0-dev.1): more workers, a better order, a
-  hash-only early list and a short wait at world entry. Fewer draws are dropped
-  on a first start, but not none; see [CHANGES.md](CHANGES.md).
-- **Shadow and cloud tile lists** made on the card are kept from older title
-  bytes (`VICTORY_TILE_LISTS=both`, set by the launchers `Play-mangrove.cmd`
-  and `Play-mangrove-16gb.cmd`).
-- **0.4.0-dev.1**: fixes for freezes of several seconds, the repeat-launch
-  "BAD state" (sampler order), the loading hold (no dropped hole draws after a
-  loading screen), cloud tiles and green tree tops; DLSS Super Resolution with
-  your own NVIDIA files (`Get-DLSS.cmd`); frame generation built in but off by
-  default (F8 menu, or the launcher argument `fg`); an opt-in launcher
-  argument `fast` (more GPU work in flight); streaming fixes; a lean
-  release build. See [CHANGES.md](CHANGES.md).
-- **0.4.5-dev.1** (development pre-release, shipped as is for testing):
-  copy-back by memory class on by default (after trustno1-coder #3838; about
-  5 ms a frame faster at our test spot, and no stretched people at 256 lists
-  in the air there), 256 lists in the air, and the batch switches judged on
-  our PC (`written_at`, `wrote_parts`, `fence_narrow`,
-  `alias_protect_unlocked`, own CPUs, `table_same`). `copyall` (and `rt`)
-  turn copy-back by memory class off with 32 lists in the air (since
-  0.4.5-dev.2 that is the default and `fastcopy` turns the fast mode on). See
-  the known risks in [CHANGES.md](CHANGES.md).
-- **0.4.5-dev.2** (development pre-release): fixes the dark patch over faces
-  and blocky shadows in close-ups from the second launch on. Cause: a pipeline
-  library stored by a first launch with the frame generation plugin loaded.
-  The samplers are now made in a fixed order before the plugin gets the
-  device. The launchers now start with the safe pair, 32 lists in the air and
-  everything copied back (correct faces); the faster pair (256 lists, copy-back
-  by memory class) stretched faces on every launch in our runs and is opt-in
-  with `fastcopy`. Old caches are rebuilt once: the first launch is slow, like a new
-  install. Everything else of 0.4.5-dev.1 stays on, `table_same` included.
-  New: Microsoft's newer Direct3D 12 runtime in `play-coolfox\D3D12\`, used
-  only where Windows' own is older (Windows 11 23H2 and older, Windows 10);
-  it brings GPU upload heaps there. Microsoft's licence for it is in
-  `LICENSE-D3D12Core.txt`. The bundled `D3D12Core.dll` is Microsoft's, is covered by the terms in `LICENSE-D3D12Core.txt`, and by using this package you accept those terms for that file.
-  New: a launcher window, `Mangrove.exe` (release zip, beside
-  `play-coolfox\`): console mode, ray-traced lighting, 30 fps cap, frame
-  generation and Fast copy (off by default; faster, known to stretch
-  faces), hardware presets in `play-coolfox\presets\` ("8 GB card" and
-  "16 GB RAM" untested), your own settings lines, and **Warm up first**
-  when the chosen lighting has made no pipelines with this cache yet. Also
-  new, off by default or counting only: `VICTORY_LATE_WAIT_LISTS` unset
-  means 32; `VICTORY_DROP_REASONS=1` prints why draws were dropped; live
-  switch `tabled_keep`.
+Rather than optimizing blindly for the lowest common denominator, Hotline follows a disciplined two-phase strategy:
 
-## Known issues
+| Phase | Target Hardware & Workload | Goal |
+|---|---|---|
+| **Phase 1 — Flagship Rig** *(Active)* | **NVIDIA GeForce RTX 4090** (24 GB GDDR6X, 32 GB Resizable BAR, Ada Lovelace SM 8.9) + **Intel Core i9-13900K** (8 P-cores + 16 E-cores, 32 threads) + **64 GB DDR5-6000** | Maximize real-world frame pacing, ray-traced lighting throughput, and visual fidelity at **2560×1440, Series X + Ray Tracing ON** (`x rt`) with DLSS Super Resolution & optional Frame Generation 2x. |
+| **Phase 2 — All PC Setups** *(Built into Profile Architecture)* | **Every hardware tier:** NVIDIA 24 GB / 16 GB / 12 GB / 8 GB GPUs, 16 GB RAM systems, Intel hybrid & AMD multi-CCD CPUs, plus general Direct3D 12 GPUs | Generalize every proven Phase 1 engine win into offline auto-detected hardware profiles (`play-hotline/presets/`) so every user gets tuned, stable settings out of the box. |
 
-- Copy-back by memory class (opt-in with `fastcopy` since 0.4.5-dev.2; it was
-  on by default in 0.4.5-dev.1) stretches faces and people in our runs, even
-  after switching it off in the F8 menu. It is not how the
-  console works: the game can see older bytes where it reads memory the mode
-  leaves out. It is off with `rt`. Broken pictures at 1440p and ultrawide were
-  reported upstream on a build with it on (cause not known). Without
-  `fastcopy` it is off.
-- People and cars stretch with more than 32 lists in the air when copy-back
-  by memory class is off; the launchers keep 32 (`rt` forces it).
-- Trees can flash white for a moment.
-- Shadows can show stair-step edges at the start of a scene.
-- The first start with ray-traced lighting (`rt`) on a cache filled without
-  it makes those pipelines then and stutters for some minutes; the launcher
-  window's **Warm up first** makes them beforehand (whether that shortens
-  the start was not measured yet).
-- In X mode with ray-traced lighting the frame rate is low: about 10 fps on
-  a 16 GB high-end card (our RTX 5080).
-- One car model's rear hatch is not drawn.
-- Some textures can still take seconds to refresh after loading.
-- Hair colour can be wrong; haze in some interiors.
-- A cold first start waits long at world entry while pipelines are made.
-- The ground and objects can be missing for a few seconds, above all on a first
-  start. More known issues are listed in CHANGES.md.
-- Ground flicker with `VICTORY_WATCH_LARGE_XMEM=1` (hence off by default).
-- PCs with 16 GB of RAM can run out of memory. Use `Play-mangrove-16gb.cmd`
-  (a tester's 16 GB PC still ran out of memory at world entry with it on
-  0.4.5-dev.1; not run by us on 0.4.5-dev.2). Its log now names what fills the
-  memory shared with the card (`VICTORY_OTHER_COUNT=1`).
-- Behaviour is judged on one machine; expect rough edges elsewhere.
+Read the full engineering plan in **[docs/ROADMAP.md](docs/ROADMAP.md)** and the profile matrix in **[docs/HARDWARE-PROFILES.md](docs/HARDWARE-PROFILES.md)**.
 
-## Requirements and tested hardware
+---
 
-Windows 10/11 x64, an AVX2 CPU, a Direct3D 12 GPU with shader model 6.6 and
-mesh shaders, the pinned Rust toolchain (`rust-toolchain.toml`) and the MSVC
-build tools with a Windows SDK.
+## Core Technical Pillars
 
-Tested on: RTX 5080 16 GB, Ryzen 9 9950X3D, Series S mode. Other hardware is
-untested.
+- **Ada Lovelace & RTX GPU Pipeline**
+  - Exploits **24 GB VRAM + Resizable BAR (`GPU_UPLOAD`)** with placed buffer heaps, free-list reuse, and RT write-hazard guards to move multi-gigabyte read-mostly buffers off PCIe shared memory (~13.7 GB/s) into local GDDR6X (~964 GB/s).
+  - **Paired-Wave64 32-lane compute lowering** across all 21 targeted Wave64 instruction classes — engineered specifically for NVIDIA's 32-lane warp width without triggering Ada's 255-VGPR local-memory spill cliff.
+  - **DXIL codegen & cache architecture:** content-addressed PSO caching, canonical static-sampler seeding (eliminating repeat-launch shadow/face corruption), dynamic constant-table trimming, and exact constant-trip loop bounds.
+  - **Hardware Ray Tracing track:** progressing toward native DXR 1.1 BLAS/TLAS builds and SM 6.5 `RayQuery` traversal on NVIDIA RT Cores.
 
-## Build
+- **Hybrid CPU Topology Scheduling**
+  - Native Windows `EfficiencyClass` detection (`VICTORY_OWN_CPUS=hybrid`) built for Intel 12th/13th/14th-gen and Core Ultra hybrid CPUs — keeping latency-critical submit, send, and relay threads strictly on **P-cores** while moving pipeline compilation, background DirectStorage, and upload helpers onto **E-cores** (with zero process-wide default affinity traps, and full AMD dual-CCD support preserved).
+
+- **DLSS 3 Super Resolution & Frame Generation**
+  - Integrated NVIDIA Streamline pipeline supporting **DLSS Super Resolution** (Quality / Balanced / DLAA at 1440p, Transformer Preset K) and opt-in **DLSS Frame Generation 2x** with automatic re-arm protection.
+  - Zero vendor binaries in git: run `play-hotline\Get-DLSS.cmd` once to download official NVIDIA Streamline binaries directly from NVIDIA's repository.
+
+- **Offline Hardware Profiles & Hard Safety Invariants**
+  - Automatically inspects GPU vendor/VRAM (DXGI), installed RAM, Windows build, and CPU P-core/E-core topology locally with zero network telemetry.
+  - Enforces non-negotiable ray-tracing copy-back safety (`VICTORY_UNIFIED_BACK=0`, `VICTORY_LATE_WAIT_LISTS=32` under `rt`) verified by automated integration tests.
+  - Discord Rich Presence is **OFF by default** (`VICTORY_DISCORD_APP_ID=0`; opt-in via `play-hotline\discord-app-id.local.txt`).
+
+- **Measured A/B Discipline**
+  - Every performance change is evaluated using matched-scene telemetry (**ms/frame**, **ms per 1k draws**, **prep/GPU/copy-back split**, VRAM/shared RAM budgets, and visual parity captures) — see **[docs/HOW-WE-MEASURE.md](docs/HOW-WE-MEASURE.md)**. Only proven wins become defaults.
+
+---
+
+## Requirements
+
+- **OS:** Windows 10/11 x64 (**Windows 11 24H2+** recommended for native D3D12 `GPU_UPLOAD` heaps; older builds can place Microsoft Agility SDK `D3D12\D3D12Core.dll` beside `victory.exe`)
+- **CPU:** AVX2-capable x64 processor (hybrid Intel P+E and multi-CCD AMD topologies supported)
+- **GPU:** Direct3D 12 GPU with **Shader Model 6.6** and **Mesh Shaders** (NVIDIA RTX 20/30/40/50 series recommended; Resizable BAR enabled in BIOS for 24 GB+ GPU upload heap optimizations)
+- **Build toolchain:** Pinned Rust toolchain ([rust-toolchain.toml](rust-toolchain.toml)) + MSVC Build Tools with Windows SDK
+
+---
+
+## Quick Start
+
+### 1. Build from Source
 
 ```powershell
+# Lean release runtime (recommended for play and A/B benchmarking)
 cargo build --locked --release -p victory
+
+# Optional diagnostics build (frame capture + extended timing counters, ~2 ms/frame overhead)
+cargo build --locked --release -p victory --features diagnostics
 ```
 
-Release zips are built this way (lean). `--features diagnostics` adds frame
-capture and more timing lines, at about 2 ms a frame. The launcher window is
-`cargo build --locked --release -p mangrove` (release zips build it with
-`RUSTFLAGS=-C target-feature=+crt-static`, so it needs no C++ runtime, and
-ship it as `Mangrove.exe`).
+Copy `target\release\victory.exe` into `play-hotline\`, and place your own legally obtained title files in `game\` beside `play-hotline\` (or set `VICTORY_GAME_DIR` before launching).
 
-## Run
+### 2. Optional: Fetch NVIDIA DLSS / Streamline
 
-From a release zip: unzip it, put your own copy of the title in `game\`
-beside `play-coolfox\` (or choose its folder in the window), and start
-`Mangrove.exe`. The `.cmd` launchers below still work by hand.
+No NVIDIA binaries ship in this repository. Run once to fetch official Streamline/DLSS binaries into `%LOCALAPPDATA%\victory\nvidia-sdk`:
 
-Point the launcher at your own dump (`VICTORY_GAME_DIR`, or `CF_GAME_DIR` for
-the scripts in `scripts/coolfox-play`). The ready-made launchers are in
-[`play-coolfox/`](play-coolfox): put the built `victory.exe` next to them and
-the title in `game\` beside that folder, or set `VICTORY_GAME_DIR`. Start with
-`Play-mangrove.cmd s`; `-16gb`, `-sweep` (8 GB cards), `-fg` (frame
-generation on from the start) and `-rt` (ray tracing) are variants. Run
-`Get-DLSS.cmd` once for DLSS (it downloads NVIDIA's files; none ship here).
-Frame generation is off by default: switch it on in the F8 menu (Graphics,
-Frame generation) or pass `fg`.
-Since 0.4.5-dev.2 the launchers start with 32 lists in the air and everything
-copied back (correct faces). `fastcopy` anywhere in the arguments turns on 256
-lists in the air and copy-back by memory class: faster, but known to stretch
-faces and people (the 16 GB launcher keeps 32 lists; `rt` always forces the
-safe pair). `copyall` and `fast` are still accepted and change nothing.
-The early list, the first-use order and the blocks the title was seen reading
-(`early-seed-0.4.5.bin`, `first-use-0.4.5.txt`, `unified-read-blocks.txt`)
-are in the release ZIP, not in this repository. One seed and one order serve
-both console modes.
-`Warm-mangrove.cmd all` builds the shader cache once (with the switches of
-`Play-mangrove.cmd`). scripts/coolfox-play
-holds the base launcher and test rig ([README](scripts/coolfox-play/README.md)). Nothing from the game is
-ever committed ([docs/asset-policy.md](docs/asset-policy.md)).
+```cmd
+play-hotline\Get-DLSS.cmd
+```
 
-## Reporting problems
+Without those files, Hotline falls back cleanly to the title's built-in temporal upscaler.
 
-Run `play-coolfox\Report-Log.cmd` after a session.
-It writes a short `victory-report.txt` from the newest run's log (hardware
-names, frame times, memory lines; no personal data) to attach to an issue.
+### 3. Launch
 
-## Credits
+| Launcher | Mode | Description |
+|---|---|---|
+| `play-hotline\Play-hotline.cmd` | **Series X + RT ON** *(default)* | Primary launcher (`x`/`s`, `rt`/`raster`/`-`, `30`, `auto`, plus `fg`, `fastcopy`, `safe` anywhere) |
+| `play-hotline\Play-hotline-sx-rt.cmd` | Series X + RT ON | Direct shortcut for Hotline's flagship RT mode |
+| `play-hotline\Play-hotline-sx.cmd` | Series X Raster | High-fidelity raster mode (RT off) |
+| `play-hotline\Play-hotline-ss.cmd` | Series S Raster | Lowest VRAM / highest raw FPS mode |
+| `play-hotline\Warm-hotline.cmd` | Offline Warm-Up | Pre-builds shader & PSO caches in `bvh-runs\cache-hotline-0.1` (`all` translates every shader) |
+| `play-hotline\Report-Log.cmd` | Log Summarizer | Writes a sanitized `victory-report.txt` (hardware, frame times, memory, warnings) for bug reports |
 
-See [CREDITS.md](CREDITS.md).
+```cmd
+:: Default: Series X + RT ON, uncapped, safe copy-back
+play-hotline\Play-hotline.cmd
 
-## License
+:: Series X + RT ON with DLSS Frame Generation 2x
+play-hotline\Play-hotline-sx-rt.cmd fg
 
-GPL-3.0. See [LICENSE](LICENSE). The source of every release is this repository
-at the tagged commit.
+:: Series X raster capped at 30 fps
+play-hotline\Play-hotline-sx.cmd 30
+
+:: Launch with a custom title folder
+set "VICTORY_GAME_DIR=D:\Games\MyDump"
+play-hotline\Play-hotline.cmd
+```
+
+---
+
+## Documentation & Governance
+
+| Document | Purpose |
+|---|---|
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Phase 1 (RTX 4090 + i9-13900K) milestones and Phase 2 (all PC setups) scaling plan |
+| [docs/HARDWARE-PROFILES.md](docs/HARDWARE-PROFILES.md) | Offline DXGI/CPU detection, preset tiers (`play-hotline/presets/`), and safety invariants |
+| [docs/HOW-WE-MEASURE.md](docs/HOW-WE-MEASURE.md) | Reproducible A/B benchmarking methodology |
+| [docs/architecture.md](docs/architecture.md) | Core runtime, Direct3D 12 backend, and shader recompiler architecture |
+| [docs/asset-policy.md](docs/asset-policy.md) | Rule #1 clean-room asset policy (enforced via `cargo xtask policy`) |
+| [CHANGES.md](CHANGES.md) | Hotline release changelog |
+| [CREDITS.md](CREDITS.md) | Full upstream foundations and contributor attributions |
+| [LICENSE](LICENSE) | GNU General Public License v3.0 |

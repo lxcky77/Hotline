@@ -1,11 +1,26 @@
 # Credits
 
+## Hotline
+
+- **[lxcky77/Hotline](https://github.com/lxcky77/Hotline)** and Hotline
+  contributors: NVIDIA-first hardware-profiled fork, `play-hotline\` launcher
+  family, Intel hybrid P/E topology detection and multi-tier NVIDIA hardware
+  presets, Hotline vector artwork, roadmap and hardware profile documentation,
+  plus earlier upstream contributions listed below (shared-memory and lock-wait
+  counters, window and write-tracking audits, buffer heaps, staging trim,
+  canonical static-sampler seed, and root-signature sampler slot tags).
+- **[Marsietiss/Mangrove](https://github.com/Marsietiss/Mangrove)**: the direct
+  parent fork Hotline builds upon — the Win32 launcher window (`apps/mangrove`),
+  settings hook and preset framework, measured A/B methodology, F8 mod menu,
+  pipeline cold-start work, tile-list handling, and curated ports from the
+  broader VIctory community below.
+
+## Mangrove & Upstream
+
 Mangrove is other people's work with more on top. Names are public GitHub
 handles as they appear in repository URLs, PR metadata and commit authors. The
 history of this repository starts fresh; per-commit authorship lives in the
 upstream repositories linked below.
-
-## Upstream
 
 - **[Marvisak/VIctory](https://github.com/Marvisak/VIctory)** and its
   contributors: loader, runtime services, Direct3D 12 back end, shader

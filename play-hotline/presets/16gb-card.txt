@@ -1,0 +1,14 @@
+# General PC (default)
+# status: untested
+#
+# For a PC that is not NVIDIA, or whose card memory was not found: the launchers' own defaults,
+# tuned for a 16 GB card with 32 GB of RAM and 32 threads. This preset sets
+# nothing. The launcher window still adds the thread counts from this PC's CPU (the launchers'
+# own rule; tested on 32 threads only) and then my-settings.txt. Hotline's Phase 2 adds tiers
+# for other makers; see docs/HARDWARE-PROFILES.md.
+#
+# Preset format: one NAME=VALUE a line; lines starting with # are comments. The first comment
+# line is the title in the launcher window. "# status: tested" or "untested" sets its tag, and
+# "# console: s" (or x) just before a setting applies that one only in that console mode. NAME
+# is VICTORY_ followed by capitals, digits or _; VALUE holds only letters, digits and _ . , : = + -
+# (other lines are skipped).

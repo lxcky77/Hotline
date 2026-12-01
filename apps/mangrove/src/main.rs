@@ -1,5 +1,6 @@
 //! The launcher window. Plain Win32: one fixed window that picks a
-//! play-coolfox Play launcher and its words, starts it hidden in a job object,
+//! play-coolfox (Mangrove) or play-hotline (Hotline) Play launcher and its
+//! words, starts it hidden in a job object,
 //! and shows the run's result. Besides the game folder (which the .cmd takes
 //! from the environment) it sets launch variables only through one settings
 //! file: the hardware preset(s), thread counts from this CPU and the user's
@@ -14,7 +15,8 @@
 //! through WM_CTLCOLOREDIT.
 //!
 //! `mangrove.exe --snapshot <file.bmp> [--snapshot-state ready|running|parts]
-//! [--snapshot-dpi N] [--snapshot-preset auto|<id>] [--snapshot-hw <card GB>,<RAM GB>,<cores>,<threads>]`
+//! [--snapshot-dpi N] [--snapshot-preset auto|<id>]
+//! [--snapshot-hw <card GB>,<RAM GB>,<cores>,<threads>[,<P cores>,<E cores>[,nvidia|amd|intel]]]`
 //! renders the window (never shown), writes a 24-bit BMP and exits. `running`
 //! shows the state right after PLAY (an empty job object stands in for the
 //! game; nothing is started), `warming` the same after "Warm up first";
@@ -23,7 +25,7 @@
 //!
 //! Under the Runs line an amber note says when this cache has not yet made
 //! the pipelines of the chosen lighting (prepared.rs reads the run folders),
-//! with "Warm up first" (Warm-mangrove.cmd, same words) where the cache has a
+//! with "Warm up first" (Warm-mangrove.cmd or Warm-hotline.cmd, same words) where the cache has a
 //! pipeline book to warm up from.
 
 #![windows_subsystem = "windows"]
@@ -41,7 +43,8 @@ use mangrove::presets::{
     self, APPLIED_FILE, ENV_FILE, Hw, MAX_SHOWN, MY_SETTINGS, MY_SETTINGS_TEMPLATE, Merged, PRESETS_DIR, Pick,
     Presets, Setting, SettingsFile, Skip, Source,
 };
-use mangrove::{RELEASE, WARM_CMD, cmdfile, prepared, runinfo, store};
+use mangrove::flavor::{self, Flavor};
+use mangrove::{cmdfile, prepared, runinfo, store};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::io::{Read, Seek, SeekFrom};
@@ -394,22 +397,46 @@ fn enable(hwnd: HWND, id: i32, on: bool) {
 
 fn message(hwnd: HWND, text: &str, style: u32) -> i32 {
     let t = wide(text);
-    let c = wide(&format!("Mangrove {RELEASE}"));
+    let c = wide(&format!("{} {}", product(), release()));
     unsafe { MessageBoxW(hwnd, t.as_ptr(), c.as_ptr(), style) }
 }
 
-/// play-coolfox\ beside the exe, the exe's own folder, or (for a build in a
-/// source tree) the nearest one up to four folders above.
+/// The window's name and release, and its launcher folder and warm-up file,
+/// for the launcher family it found ([`find_play_dir`] decides).
+fn product() -> &'static str {
+    flavor::current().product()
+}
+
+fn release() -> &'static str {
+    flavor::current().release()
+}
+
+fn warm_cmd() -> &'static str {
+    flavor::current().warm_cmd()
+}
+
+fn play_dir() -> &'static str {
+    flavor::current().play_dir()
+}
+
+/// `play-hotline\` (Hotline) or `play-coolfox\` (Mangrove) beside the exe, the
+/// exe's own folder, or (for a build in a source tree) the nearest one up to
+/// four folders above; Hotline's is looked for first at each level. Fixes
+/// the window's [`Flavor`] for the rest of the run.
 fn find_play_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut d = exe.parent()?.to_path_buf();
     for _ in 0..5 {
-        if d.join("Play-mangrove.cmd").is_file() {
-            return Some(d);
-        }
-        let p = d.join("play-coolfox");
-        if p.join("Play-mangrove.cmd").is_file() {
-            return Some(p);
+        for f in [Flavor::Hotline, Flavor::Mangrove] {
+            if d.join(f.play_cmd()).is_file() {
+                flavor::set(f);
+                return Some(d);
+            }
+            let p = d.join(f.play_dir());
+            if p.join(f.play_cmd()).is_file() {
+                flavor::set(f);
+                return Some(p);
+            }
         }
         d = d.parent()?.to_path_buf();
     }
@@ -567,7 +594,7 @@ impl App {
 
     /// The warm-up's run folder suffix (`-mangrove-warm`), from its RUN line.
     fn warm_suffix(&self) -> String {
-        let text = self.play.as_ref().and_then(|p| read_text(&p.join(WARM_CMD)));
+        let text = self.play.as_ref().and_then(|p| read_text(&p.join(warm_cmd())));
         text.and_then(|t| cmdfile::run_leaf_suffix(&t, "")).unwrap_or_default()
     }
 
@@ -700,7 +727,9 @@ impl App {
         let maker = if self.hw.maker.is_empty() { String::new() } else { format!(" (card maker: {})", self.hw.maker) };
         vec![
             format!(
-                "Mangrove {RELEASE} launcher window: the settings for this launch, written at PLAY. {} applies each VICTORY_ line after its own defaults; # lines are comments.",
+                "{} {} launcher window: the settings for this launch, written at PLAY. {} applies each VICTORY_ line after its own defaults; # lines are comments.",
+                product(),
+                release(),
                 c.memory.cmd_file()
             ),
             format!("Preset: {} ({how}); console {console}", eff.ids.join(" + ")),
@@ -730,8 +759,10 @@ impl App {
     fn problem(&self, c: &Choices) -> Option<String> {
         let Some(play) = &self.play else {
             return Some(
-                r"play-coolfox\ was not found beside the launcher: keep Mangrove.exe in the unpacked release folder."
-                    .into(),
+                format!(
+                    r"{}\ was not found beside the launcher: keep the launcher window's exe in the unpacked release folder.",
+                    play_dir()
+                ),
             );
         };
         if self.release.to_string_lossy().starts_with(r"\\") {
@@ -740,19 +771,21 @@ impl App {
             );
         }
         let Some(text) = self.text(c.memory) else {
-            return Some(format!(r"play-coolfox\{} is missing.", c.memory.cmd_file()));
+            return Some(format!(r"{}\{} is missing.", play_dir(), c.memory.cmd_file()));
         };
         match cmdfile::banner_version(&text) {
-            Some(v) if v == RELEASE => {}
+            Some(v) if v == release() => {}
             v => {
                 return Some(format!(
-                    r"play-coolfox\ is {}, this launcher is {RELEASE}: use the launcher from the same release.",
-                    v.unwrap_or("of an unknown version")
+                    r"{}\ is {}, this launcher is {}: use the launcher from the same release.",
+                    play_dir(),
+                    v.unwrap_or("of an unknown version"),
+                    release()
                 ));
             }
         }
         if !play.join("victory.exe").is_file() {
-            return Some(r"play-coolfox\victory.exe is missing (an antivirus may have moved it).".into());
+            return Some(format!(r"{}\victory.exe is missing (an antivirus may have moved it).", play_dir()));
         }
         if let Err(e) = store::check_game_dir(&self.game_dir_field()) {
             return Some(format!("{e}."));
@@ -777,15 +810,16 @@ impl App {
         let has = |f: &str| sl.as_ref().is_some_and(|d| d.join(f).is_file());
         let dlss = has(FG_FILES[0]);
         let fg_ok = FG_FILES.iter().all(|&f| has(f));
-        set_text(
-            h,
-            ID_DLSS,
-            if dlss {
-                "DLSS (its mode follows the title's render size). DLSS files: found."
-            } else {
-                r"The title's own upscaling. DLSS files not found: run play-coolfox\Get-DLSS.cmd once for DLSS."
-            },
-        );
+        let dlss_text = if dlss {
+            "DLSS (its mode follows the title's render size). DLSS files: found.".to_string()
+        } else {
+            format!(
+                r"The title's own upscaling. DLSS files not found: run {}\{} once for DLSS.",
+                play_dir(),
+                flavor::current().dlss_cmd()
+            )
+        };
+        set_text(h, ID_DLSS, &dlss_text);
         set_text(h, ID_FG, if fg_ok { "Frame generation (2x)" } else { "Frame generation (2x)\nneeds the DLSS files" });
         if !fg_ok {
             set_check(h, ID_FG, false);
@@ -814,7 +848,8 @@ impl App {
         set_text(h, ID_RUNS, &format!("Runs: {}  + {} settings", c.command_line(), eff.merged.count()));
         let title = text.as_deref().and_then(cmdfile::title_exe).unwrap_or("the title");
         let found = self.game_dir().join(title).is_file();
-        let shown = if self.game_dir_field().is_empty() { r"game\ beside play-coolfox\" } else { "this folder" };
+        let beside = format!(r"game\ beside {}\", play_dir());
+        let shown = if self.game_dir_field().is_empty() { beside.as_str() } else { "this folder" };
         set_text(
             h,
             ID_FOUND,
@@ -961,7 +996,14 @@ impl App {
 
     fn load_settings(&self) {
         let h = self.hwnd;
-        let s = read_text(&self.bvh_runs().join(SETTINGS_FILE)).map(|t| store::from_text(&t)).unwrap_or_default();
+        let s = read_text(&self.bvh_runs().join(SETTINGS_FILE)).map(|t| store::from_text(&t)).unwrap_or_else(|| {
+            let mut d = store::Saved::default();
+            if flavor::current() == Flavor::Hotline {
+                d.choices.console = Console::X;
+                d.choices.rt = true;
+            }
+            d
+        });
         let c = s.choices;
         set_text(h, ID_GAME, &s.game_dir);
         set_check(h, ID_S, c.console == Console::S);
@@ -1024,12 +1066,12 @@ impl App {
         }
         let Some(play) = self.play.clone() else { return };
         let Some(play_text) = self.text(c.memory) else { return };
-        let file = if warm { WARM_CMD } else { c.memory.cmd_file() };
+        let file = if warm { warm_cmd() } else { c.memory.cmd_file() };
         let text = if warm {
-            match read_text(&play.join(WARM_CMD)) {
-                Some(t) if cmdfile::banner_version(&t) == Some(RELEASE) => t,
+            match read_text(&play.join(warm_cmd())) {
+                Some(t) if cmdfile::banner_version(&t) == Some(release()) => t,
                 _ => {
-                    let why = format!(r"play-coolfox\{WARM_CMD} is missing or of another version.");
+                    let why = format!(r"{}\{} is missing or of another version.", play_dir(), warm_cmd());
                     message(h, &why, MB_OK | MB_ICONWARNING);
                     return;
                 }
@@ -1043,7 +1085,7 @@ impl App {
         if std::fs::create_dir_all(&runs).and_then(|_| std::fs::write(&probe, b"x")).is_err() {
             message(
                 h,
-                r"bvh-runs\ beside play-coolfox\ cannot be written (for example under Program Files). Move the release folder to a place you can write to, such as Documents.",
+                &format!(r"bvh-runs\ beside {}\ cannot be written (for example under Program Files). Move the release folder to a place you can write to, such as Documents.", play_dir()),
                 MB_OK | MB_ICONERROR,
             );
             return;
@@ -1065,7 +1107,7 @@ impl App {
         let console = cmdfile::console_value(&text, c.words()[0]).unwrap_or_default();
         let suffix = cmdfile::run_leaf_suffix(&text, console).unwrap_or_default();
         let before = list_dirs(&runs);
-        let line = if warm { format!("{WARM_CMD} {}", c.words().join(" ")) } else { c.command_line() };
+        let line = if warm { format!("{} {}", warm_cmd(), c.words().join(" ")) } else { c.command_line() };
         let mut cmd = Command::new(play.join(file));
         cmd.args(c.words())
             .current_dir(&self.release)
@@ -1253,23 +1295,24 @@ impl App {
         let cy = l.s(47);
         let name_x = mx + ms + l.s(14);
         let top = cy - l.banner.height / 2 - l.s(1);
-        let nw = cv.width("Mangrove", &l.banner);
+        let name = product();
+        let nw = cv.width(name, &l.banner);
         let name_rc = rect(name_x, top, name_x + nw + l.s(4), top + l.banner.height);
         let flags = DT_SINGLELINE | DT_NOPREFIX;
-        cv.text_shadow("Mangrove", &l.banner, name_rc, flags, l.s(2), l.s(3), 0.85);
-        cv.text("Mangrove", &l.banner, TEXT, name_rc, flags);
+        cv.text_shadow(name, &l.banner, name_rc, flags, l.s(2), l.s(3), 0.85);
+        cv.text(name, &l.banner, TEXT, name_rc, flags);
         // The version in a small dark-glass tag on the name's baseline (the
         // sky behind it brightens downward; the tag keeps it 4.5:1).
         let base = top + l.banner.ascent;
         let vx = name_x + nw + l.s(20);
         let vt = base - l.body.ascent;
-        let vw = cv.width(RELEASE, &l.body);
+        let vw = cv.width(release(), &l.body);
         let (px, py) = (l.s(8), l.s(3));
         let (tx, ty, tw, th) = (vx - px, vt - py, vw + 2 * px, l.body.height + 2 * py);
         let r = th as f32 * 0.5;
         cv.rrect_a(tx as f32, ty as f32, tw as f32, th as f32, r, 0x0B0912, 0.55);
         cv.ring_a(tx as f32, ty as f32, tw as f32, th as f32, r, l.f(1.0), TEXT, 0.14);
-        cv.text(RELEASE, &l.body, mix(TEXT, MUTED, 0.2), rect(vx, vt, vx + vw + l.s(2), vt + l.body.height), flags);
+        cv.text(release(), &l.body, mix(TEXT, MUTED, 0.2), rect(vx, vt, vx + vw + l.s(2), vt + l.body.height), flags);
         cv.pixels().to_vec()
     }
 
@@ -1762,7 +1805,7 @@ fn build_controls(l: &Layout, rows: &[String]) -> (i32, i32, i32, i32) {
     let ey = l.s(fy) + (l.s(fh) - eh) / 2;
     let edit = l.px("EDIT", "", WS_TABSTOP | WS_GROUP | ES_AUTOHSCROLL, ID_GAME, l.s(fx + 10), ey, l.s(fw - 20), eh);
     // Grey text while empty (the edit copies it).
-    let cue = wide(r"empty = game\ beside play-coolfox\");
+    let cue = wide(&format!(r"empty = game\ beside {}\", play_dir()));
     unsafe { SendMessageW(edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM) };
     l.button(ID_BROWSE, "Browse...", BS_PUSHBUTTON, 584, fy, 104, 32);
     l.stat(ID_FOUND, "", 32, fy + 38, 656, 18);
@@ -1924,10 +1967,14 @@ fn main() {
     };
     unsafe { RegisterClassExW(&wc) };
 
+    // Locate the launcher family before creating the window so the title bar
+    // gets the right product name and release (Hotline vs Mangrove).
+    let play = find_play_dir();
+
     let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     let mut wr = rect(0, 0, CLIENT_W * dpi / 96, CLIENT_H * dpi / 96);
     unsafe { AdjustWindowRectEx(&mut wr, style, 0, WS_EX_CONTROLPARENT) };
-    let title = wide(&format!("Mangrove {RELEASE}"));
+    let title = wide(&format!("{} {}", product(), release()));
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_CONTROLPARENT,
@@ -1949,13 +1996,12 @@ fn main() {
     }
     dark_frame(hwnd);
 
-    let play = find_play_dir();
     let release = play.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default();
     let hw = snap.as_ref().and_then(|s| s.hw.as_deref()).and_then(hw::fake).unwrap_or_else(hw::detect);
     let auto = presets::pick(&hw);
     let all = play.as_deref().map(load_presets).unwrap_or_default();
     let mut rows: Vec<String> = all.keys().cloned().collect();
-    presets::order(&mut rows);
+    presets::order_for(&mut rows, &auto.ids);
     let unlisted = rows.len().saturating_sub(MAX_SHOWN);
     rows.truncate(MAX_SHOWN);
     let row_texts: Vec<String> = rows.iter().map(|id| format!("{id}\n\n")).collect();

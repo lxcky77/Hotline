@@ -1,13 +1,18 @@
-//! Reading a play-coolfox `.cmd` launcher's own text. Pure.
+//! Reading a play-coolfox or play-hotline `.cmd` launcher's own text. Pure.
 //!
 //! Everything the window shows about a launch (version, display paths, the
 //! run folder name, the title's file name, the words a launcher reads) comes
 //! from here, so nothing is typed twice.
 
-/// Version from line 2: `rem Mangrove 0.4.5-dev.2 launcher...` -> `0.4.5-dev.2`.
+use crate::flavor::Flavor;
+
+/// Version from line 2: `rem Mangrove 0.4.5-dev.2 launcher...` -> `0.4.5-dev.2`
+/// (or `rem Hotline 0.1.0 launcher...` -> `0.1.0`).
 pub fn banner_version(text: &str) -> Option<&str> {
-    let line = text.lines().nth(1)?;
-    let rest = line.trim_start().strip_prefix("rem Mangrove ")?;
+    let line = text.lines().nth(1)?.trim_start();
+    let rest = line
+        .strip_prefix(Flavor::Mangrove.banner_prefix())
+        .or_else(|| line.strip_prefix(Flavor::Hotline.banner_prefix()))?;
     let word = rest.split_whitespace().next()?;
     Some(word.trim_end_matches([':', '.', ',']))
 }
@@ -46,17 +51,23 @@ pub fn expand(value: &str, play: &str, release: &str, localappdata: Option<&str>
     if s.contains('%') { None } else { Some(s) }
 }
 
-/// The value `CONSOLE` gets for the first word (`s` = the default line,
-/// `x` = the `if /i "%~1"=="x" set "CONSOLE=..."` line).
+/// The value `CONSOLE` gets for the first word (`s` or `x`): an explicit
+/// `if /i "%~1"=="<word>" set "CONSOLE=..."` line if present, otherwise the
+/// unconditional default `set "CONSOLE=..."` line (Mangrove defaults to
+/// `series-s` and checks `x`; Hotline defaults to `series-x` and checks `s`).
 pub fn console_value<'a>(text: &'a str, word: &str) -> Option<&'a str> {
-    if word == "s" {
-        return set_value(text, "CONSOLE");
-    }
     let cond = format!("if /i \"%~1\"==\"{word}\"");
-    conditional_sets(text, &cond).into_iter().find_map(|rest| {
+    if let Some(v) = conditional_sets(text, &cond).into_iter().find_map(|rest| {
         let v = rest.strip_prefix("set \"CONSOLE=")?;
         v.rfind('"').map(|i| &v[..i])
-    })
+    }) {
+        return Some(v);
+    }
+    if matches!(word, "s" | "x") {
+        set_value(text, "CONSOLE")
+    } else {
+        None
+    }
 }
 
 /// The run folder name after its 15-character time stamp, from the `RUN` line
@@ -145,11 +156,19 @@ rem if /i \"%~2\"==\"nope\" set x\r\n\
     fn banner_and_values() {
         assert_eq!(banner_version(SAMPLE), Some("9.9.9-dev.3"));
         assert_eq!(banner_version("x\r\nrem Mangrove 1.2.3: warm"), Some("1.2.3"));
+        assert_eq!(banner_version("x\r\nrem Hotline 0.1.0 launcher. Arguments"), Some("0.1.0"));
+        assert_eq!(banner_version("x\r\nrem Hotline: no version"), None);
         assert_eq!(banner_version("x\r\nrem other"), None);
         assert_eq!(set_value(SAMPLE, "CONSOLE"), Some("series-s"));
         assert_eq!(set_value(SAMPLE, "VICTORY_A"), None, "conditional lines are not unconditional sets");
         assert_eq!(console_value(SAMPLE, "x"), Some("series-x"));
         assert_eq!(console_value(SAMPLE, "s"), Some("series-s"));
+        assert_eq!(console_value(SAMPLE, "z"), None);
+        let hotline = "@echo off\r\nrem Hotline 0.1.0 launcher.\r\n\
+set \"CONSOLE=series-x\"\r\n\
+if /i \"%~1\"==\"s\" set \"CONSOLE=series-s\"\r\n";
+        assert_eq!(console_value(hotline, "x"), Some("series-x"));
+        assert_eq!(console_value(hotline, "s"), Some("series-s"));
         assert_eq!(run_leaf_suffix(SAMPLE, "series-x").as_deref(), Some("-mangrove-16gb-series-x-play"));
         assert_eq!(title_exe(SAMPLE), Some("title_main.exe"));
     }

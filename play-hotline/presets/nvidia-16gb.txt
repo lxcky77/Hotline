@@ -1,0 +1,7 @@
+# NVIDIA 16 GB (RTX 4080 / 5080 / 4070 Ti SUPER)
+# status: untested
+#
+# For an NVIDIA card with 14 to 19 GB of its own memory. It sets nothing: the launchers' own
+# defaults start from a 16 GB RTX baseline with 32 GB of RAM and 32 threads, and Phase 2 will
+# re-measure and promote dedicated 16 GB RTX tuning (hence untested).
+# The launcher window still adds the thread counts from this PC's CPU and then my-settings.txt.

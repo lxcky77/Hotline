@@ -1,9 +1,11 @@
 //! What this PC has, read once at start, no network: the high-performance
 //! graphics adapter's DXGI description (name, maker, its own memory),
-//! installed RAM, physical cores and logical processors, the Windows build.
+//! installed RAM, physical cores and logical processors (and, for a hybrid
+//! Intel CPU, how many of the cores are performance and how many efficiency
+//! cores), the Windows build.
 //! Anything not found stays 0 / empty (the preset pick then uses the default).
 
-use mangrove::presets::{Hw, maker};
+use mangrove::presets::{Hw, hybrid_split, maker, parse_snapshot_hw};
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use windows_sys::Win32::System::SystemInformation::{
@@ -158,22 +160,26 @@ fn ram_mb() -> u64 {
     m.ullTotalPhys >> 20
 }
 
-/// (physical cores, logical processors) over all processor groups.
-fn cores_threads() -> (u32, u32) {
+/// (physical cores, logical processors, performance cores, efficiency cores)
+/// over all processor groups. The last two come from each core's
+/// `EfficiencyClass` (the highest class is the performance cores, see
+/// [`hybrid_split`]) and are 0, 0 for a CPU whose cores are all alike.
+fn cores_threads() -> (u32, u32, u32, u32) {
     let mut len = 0u32;
     // SAFETY: size query with a null buffer.
     unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, null_mut(), &mut len) };
     if len == 0 {
-        return (0, 0);
+        return (0, 0, 0, 0);
     }
     // u64 elements keep the records 8-byte aligned.
     let mut buf = vec![0u64; (len as usize).div_ceil(8)];
     let base = buf.as_mut_ptr() as *mut u8;
     // SAFETY: the buffer holds `len` bytes.
     if unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, base.cast(), &mut len) } == 0 {
-        return (0, 0);
+        return (0, 0, 0, 0);
     }
     let (mut cores, mut threads) = (0u32, 0u32);
+    let mut classes: Vec<u8> = Vec::new();
     let len = len as usize;
     let mut off = 0usize;
     // Records are as long as their own Size says (a core record is shorter
@@ -185,11 +191,14 @@ fn cores_threads() -> (u32, u32) {
         if size < 8 || off + size > len {
             break;
         }
-        // Flags, EfficiencyClass, Reserved[20], GroupCount, then GroupMask (8-aligned) after the head.
+        // Flags (u8), EfficiencyClass (u8), Reserved[20], GroupCount, then GroupMask (8-aligned) after the head.
+        const CLASS_AT: usize = 8 + 1;
         const GROUP_COUNT_AT: usize = 8 + 22;
         const MASKS_AT: usize = 8 + 24;
         if rel == RelationProcessorCore && size >= MASKS_AT {
             cores += 1;
+            // SAFETY: inside this record (checked against its Size).
+            classes.push(unsafe { *base.add(off + CLASS_AT) });
             // SAFETY: inside this record (checked against its Size).
             let groups = unsafe { (base.add(off + GROUP_COUNT_AT) as *const u16).read_unaligned() } as usize;
             for g in 0..groups {
@@ -204,7 +213,8 @@ fn cores_threads() -> (u32, u32) {
         }
         off += size;
     }
-    (cores, threads)
+    let (p, e) = hybrid_split(&classes);
+    (cores, threads, p, e)
 }
 
 fn build() -> u32 {
@@ -215,8 +225,8 @@ fn build() -> u32 {
 }
 
 pub fn detect() -> Hw {
-    let (cores, threads) = cores_threads();
-    let mut hw = Hw { ram_mb: ram_mb(), cores, threads, build: build(), ..Default::default() };
+    let (cores, threads, p_cores, e_cores) = cores_threads();
+    let mut hw = Hw { ram_mb: ram_mb(), cores, threads, build: build(), p_cores, e_cores, ..Default::default() };
     if let Some(d) = card() {
         let n = d.description.iter().position(|&c| c == 0).unwrap_or(d.description.len());
         hw.card = String::from_utf16_lossy(&d.description[..n]).trim().to_string();
@@ -226,18 +236,33 @@ pub fn detect() -> Hw {
     hw
 }
 
-/// `--snapshot-hw <card GB>,<RAM GB>,<cores>,<threads>`: made-up hardware for
-/// a snapshot of another PC's choice.
+/// `--snapshot-hw <card GB>,<RAM GB>,<cores>,<threads>[,<P cores>,<E cores>[,<maker>]]`:
+/// made-up hardware for a snapshot of another PC's choice
+/// (see [`mangrove::presets::parse_snapshot_hw`]).
 pub fn fake(spec: &str) -> Option<Hw> {
-    let v: Vec<u64> = spec.split(',').map(|s| s.trim().parse().ok()).collect::<Option<_>>()?;
-    let &[card, ram, cores, threads] = &v[..] else { return None };
-    Some(Hw {
-        card: format!("Snapshot card ({card} GB)"),
-        maker: String::new(),
-        card_mb: card * 1024,
-        ram_mb: ram * 1024,
-        cores: cores as u32,
-        threads: threads as u32,
-        build: build(),
-    })
+    parse_snapshot_hw(spec).map(|hw| Hw { build: build(), ..hw })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This PC's CPU topology, whatever it is, is self-consistent.
+    #[test]
+    fn detected_topology_is_consistent() {
+        let (cores, threads, p, e) = cores_threads();
+        assert!(cores > 0 && threads >= cores, "{cores} cores, {threads} threads");
+        assert!(p + e <= cores, "{p}P+{e}E of {cores} cores");
+        // Either hybrid (both kinds present) or not (neither counted).
+        assert_eq!(p == 0, e == 0, "{p}P+{e}E");
+    }
+
+    #[test]
+    fn snapshot_spec_gets_the_build() {
+        let h = fake("24,64,24,32,8,16,nvidia").unwrap();
+        assert!(h.flagship());
+        assert_eq!(h.build, build());
+        assert!(fake("nonsense").is_none());
+    }
+}
+

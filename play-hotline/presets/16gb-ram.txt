@@ -1,0 +1,37 @@
+# 16 GB RAM
+# status: untested
+#
+# For a PC with 16 GB of installed RAM or less. Low-RAM shedding and smaller host-memory pools
+# so the game does not page, 32 lists in the air, at most 8 pipeline workers, and the sweep of
+# placed copies. A tester's 16 GB PC still ran out of memory at world entry with the first
+# version of this set; not run by us with this build. Automatic applies it after the card's
+# preset, so its lines win over a card preset's.
+#
+# Under 1536 MB free RAM, idle host copies (title memory windows, texture copies) go, least
+# lately used first, until free RAM is back above the floor.
+VICTORY_LOW_RAM=1
+# After every memory line: our live buffers in the memory shared with the card, by who asked,
+# against what the system counts there. Says what fills that memory on a PC that runs out.
+VICTORY_OTHER_COUNT=1
+# Smaller host-memory pools:
+VICTORY_LIST_POOL_BIG=0
+VICTORY_MAPPED_CACHE=0
+VICTORY_UPLOAD_POOL=0
+VICTORY_TEXTURE_KEEP=0
+VICTORY_UPLOAD_AHEAD=0
+VICTORY_LAZY_COMPARE_MB=0
+VICTORY_SNAPSHOT_POOL=64
+VICTORY_SCRATCH_SPARE_MB=128
+VICTORY_TEXTURE_HELD_CAP=128
+VICTORY_PIPELINE_PRESSURE=1
+VICTORY_PRESSURE_PHYSICAL=1
+VICTORY_SWEEP_UNMAPPED=1
+VICTORY_SWAP_BUFFERS=2
+# At most 8 pipeline workers (each compile holds memory; the exe's own default is 8 at most
+# under 32 GiB):
+VICTORY_PIPELINE_WORKERS=8
+#
+# Never run by us, so left commented out: with Resizable BAR on and upload_heaps=true in the
+# log's "host capabilities" line, up to 3 GB of title memory windows move from RAM into the
+# card's memory. A test set that included it showed T-poses and black textures elsewhere.
+# VICTORY_WINDOWS_BAR_MB=3072

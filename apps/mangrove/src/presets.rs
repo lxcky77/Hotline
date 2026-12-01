@@ -1,6 +1,7 @@
 //! Hardware presets and the settings file the launchers read. Pure.
 //!
-//! Files in play-coolfox\:
+//! Files in play-coolfox\ (Mangrove) or play-hotline\ (Hotline; the window
+//! uses whichever family it finds, see `flavor.rs`):
 //! - `presets\<id>.txt`: one `NAME=VALUE` a line; lines starting with `#` are
 //!   comments. The first comment line that is not a directive is the title
 //!   shown in the window. Directives: `# status: tested|untested` (no line =
@@ -29,6 +30,25 @@ pub const ENV_FILE: &str = "MANGROVE_SETTINGS_FILE";
 pub const DEFAULT_ID: &str = "16gb-card";
 pub const CARD8_ID: &str = "8gb-card";
 pub const RAM16_ID: &str = "16gb-ram";
+/// Hotline's NVIDIA tiers (play-hotline\presets\): picked for an NVIDIA card by
+/// its own memory; the flagship preset sits on top of the 24 GB one.
+pub const FLAGSHIP_ID: &str = "rtx4090-13900k";
+pub const NV24_ID: &str = "nvidia-24gb";
+pub const NV16_ID: &str = "nvidia-16gb";
+pub const NV12_ID: &str = "nvidia-12gb";
+pub const NV8_ID: &str = "nvidia-8gb";
+/// Every preset id the pick can name, in the order the window lists them
+/// (the Mangrove three first, then Hotline's NVIDIA tiers from the top).
+pub const KNOWN_IDS: [&str; 8] = [DEFAULT_ID, CARD8_ID, FLAGSHIP_ID, NV24_ID, NV16_ID, NV12_ID, NV8_ID, RAM16_ID];
+/// The PCI vendor id of NVIDIA.
+pub const VENDOR_NVIDIA: u32 = 0x10DE;
+/// A card with this much memory of its own or more (MB, as DXGI reports it:
+/// an RTX 4090 shows 24,564, an RTX 3090 24,576) is the 24 GB class.
+pub const NVIDIA_24GB_MIN_MB: u64 = 20_000;
+/// The flagship preset's CPU: performance and efficiency cores of an i9-13900K
+/// (8 + 16); other hybrid CPUs with at least this many of each qualify too.
+pub const FLAGSHIP_MIN_P: u32 = 8;
+pub const FLAGSHIP_MIN_E: u32 = 16;
 /// A card with this much memory or less (rounded to whole GB) is 8 GB-class.
 pub const CARD8_MAX_GB: u64 = 8;
 /// A PC with this much installed RAM or less (whole GB) gets the 16 GB RAM preset.
@@ -215,11 +235,18 @@ pub fn parse(file: &str, id: &str, text: &str) -> SettingsFile {
     f
 }
 
-/// The order of the preset list: the shipped three first (default, card,
-/// RAM: the pick's order), then the others by name.
+/// The order of the preset list: the known ids first ([`KNOWN_IDS`]: default,
+/// card, then Hotline's NVIDIA tiers, RAM), then the others by name.
 pub fn order(ids: &mut [String]) {
-    let rank = |id: &str| [DEFAULT_ID, CARD8_ID, RAM16_ID].iter().position(|k| *k == id).unwrap_or(3);
+    let rank = |id: &str| KNOWN_IDS.iter().position(|k| *k == id).unwrap_or(KNOWN_IDS.len());
     ids.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+}
+
+/// [`order`], but the presets Automatic picks for this PC come first (the
+/// window lists only [`MAX_SHOWN`] of them: this PC's own must be among them).
+pub fn order_for(ids: &mut [String], picked: &[&str]) {
+    order(ids);
+    ids.sort_by_key(|id| !picked.contains(&id.as_str()));
 }
 
 /// What this PC has (0 / empty = not found).
@@ -232,6 +259,12 @@ pub struct Hw {
     pub cores: u32,
     pub threads: u32,
     pub build: u32,
+    /// Performance cores of a hybrid CPU (Intel 12th gen on: the cores of the
+    /// highest efficiency class Windows reports); 0 when every core is alike
+    /// or the topology is not known.
+    pub p_cores: u32,
+    /// Efficiency cores of a hybrid CPU (every lower class); 0 as above.
+    pub e_cores: u32,
 }
 
 /// MB to whole GB, rounded.
@@ -243,25 +276,105 @@ pub fn gb(mb: u64) -> u64 {
 pub fn maker(vendor: u32) -> String {
     match vendor {
         0 => String::new(),
-        0x10DE => "NVIDIA".into(),
+        VENDOR_NVIDIA => "NVIDIA".into(),
         0x1002 | 0x1022 => "AMD".into(),
         0x8086 => "Intel".into(),
         v => format!("vendor {v:04X}"),
     }
 }
 
+/// (performance, efficiency) cores from each physical core's Windows
+/// efficiency class (`PROCESSOR_RELATIONSHIP.EfficiencyClass`): the highest
+/// class is the performance cores, every lower one efficiency cores. All
+/// classes alike (or no cores) is not hybrid: (0, 0).
+pub fn hybrid_split(classes: &[u8]) -> (u32, u32) {
+    let Some(&top) = classes.iter().max() else { return (0, 0) };
+    let low = classes.iter().filter(|&&c| c < top).count() as u32;
+    if low == 0 { (0, 0) } else { (classes.len() as u32 - low, low) }
+}
+
 impl Hw {
-    /// "This PC: <card>, <N> GB card, <N> GB RAM, <cores> cores, Windows build <n>".
+    /// The card is NVIDIA's.
+    pub fn is_nvidia(&self) -> bool {
+        self.maker == "NVIDIA"
+    }
+
+    /// NVIDIA with 24 GB or more of its own memory (RTX 3090 / 4090 / 5090 class).
+    pub fn nvidia_24gb(&self) -> bool {
+        self.is_nvidia() && self.card_mb >= NVIDIA_24GB_MIN_MB
+    }
+
+    /// An Ada-generation 24 GB+ card: an RTX 4090 (or 4090 D) or one of the
+    /// Ada workstation cards.
+    pub fn ada_24gb(&self) -> bool {
+        let n = self.card.to_ascii_lowercase();
+        self.nvidia_24gb() && (n.contains("4090") || n.contains(" ada"))
+    }
+
+    /// The CPU has performance and efficiency cores.
+    pub fn hybrid(&self) -> bool {
+        self.p_cores > 0 && self.e_cores > 0
+    }
+
+    /// An Ada 24 GB+ card with a hybrid CPU of at least [`FLAGSHIP_MIN_P`]
+    /// performance and [`FLAGSHIP_MIN_E`] efficiency cores (an i9-13900K is
+    /// 8 + 16): Hotline's Phase 1 tier.
+    pub fn flagship(&self) -> bool {
+        self.ada_24gb() && self.p_cores >= FLAGSHIP_MIN_P && self.e_cores >= FLAGSHIP_MIN_E
+    }
+
+    /// "This PC: <card>, <N> GB card, <N> GB RAM, <cores> cores, Windows build <n>"
+    /// (a hybrid CPU adds its split: "24 cores (8P+16E)").
     pub fn line(&self) -> String {
         let card = if self.card.is_empty() { "graphics card not found".to_string() } else { self.card.clone() };
         let vram =
             if self.card_mb == 0 { "card memory unknown".to_string() } else { format!("{} GB card", gb(self.card_mb)) };
         let ram = if self.ram_mb == 0 { "RAM unknown".to_string() } else { format!("{} GB RAM", gb(self.ram_mb)) };
-        let cores = if self.cores == 0 { "cores unknown".to_string() } else { format!("{} cores", self.cores) };
+        let cores = match (self.cores, self.hybrid()) {
+            (0, _) => "cores unknown".to_string(),
+            (n, true) => format!("{n} cores ({}P+{}E)", self.p_cores, self.e_cores),
+            (n, false) => format!("{n} cores"),
+        };
         let build =
             if self.build == 0 { "Windows build unknown".to_string() } else { format!("Windows build {}", self.build) };
         format!("This PC: {card}, {vram}, {ram}, {cores}, {build}")
     }
+}
+
+/// `--snapshot-hw <card GB>,<RAM GB>,<cores>,<threads>[,<P cores>,<E cores>[,<maker>]]`:
+/// made-up hardware (maker `nvidia`, `amd` or `intel`; none = unknown; the
+/// card's name is then "Snapshot RTX 4090 (24 GB)" for NVIDIA 24 GB+, else
+/// "Snapshot card (N GB)"). The Windows build is left 0 for the caller.
+pub fn parse_snapshot_hw(spec: &str) -> Option<Hw> {
+    let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+    if !(4..=7).contains(&parts.len()) {
+        return None;
+    }
+    let n = |i: usize| -> Option<u64> { parts.get(i).map(|s| s.parse().ok()).unwrap_or(Some(0)) };
+    let (card, ram, cores, threads, p, e) = (n(0)?, n(1)?, n(2)?, n(3)?, n(4)?, n(5)?);
+    let maker = match parts.get(6).map(|s| s.to_ascii_lowercase()).as_deref() {
+        None | Some("") => String::new(),
+        Some("nvidia") => "NVIDIA".into(),
+        Some("amd") => "AMD".into(),
+        Some("intel") => "Intel".into(),
+        Some(_) => return None,
+    };
+    let name = if maker == "NVIDIA" && card * 1024 >= NVIDIA_24GB_MIN_MB {
+        format!("Snapshot RTX 4090 ({card} GB)")
+    } else {
+        format!("Snapshot card ({card} GB)")
+    };
+    Some(Hw {
+        card: name,
+        maker,
+        card_mb: card * 1024,
+        ram_mb: ram * 1024,
+        cores: cores as u32,
+        threads: threads as u32,
+        build: 0,
+        p_cores: p as u32,
+        e_cores: e as u32,
+    })
 }
 
 /// The preset(s) for this PC and why.
@@ -271,8 +384,37 @@ pub struct Pick {
     pub why: String,
 }
 
-/// 8 GB-class card -> 8gb-card; RAM <= 16 GB -> 16gb-ram; both -> both,
-/// card first; else the default. Unknown sizes count as large.
+/// An NVIDIA card's Hotline tier by its own memory: flagship (on top of the
+/// 24 GB preset) for an RTX 4090 with a hybrid 8P+16E CPU, 24 GB+ (20,000 MB
+/// or more), 16 GB class (14 GB or more), 12 GB class (10 GB or more),
+/// else 8 GB.
+fn nvidia_tier(hw: &Hw) -> (Vec<&'static str>, String) {
+    let card = gb(hw.card_mb);
+    if hw.flagship() {
+        let why = format!("NVIDIA flagship: card {card} GB (Ada), CPU {}P+{}E", hw.p_cores, hw.e_cores);
+        return (vec![NV24_ID, FLAGSHIP_ID], why);
+    }
+    if hw.nvidia_24gb() {
+        let cpu = if hw.ada_24gb() && hw.hybrid() {
+            format!("hybrid CPU {}P+{}E is below the flagship's {FLAGSHIP_MIN_P}P+{FLAGSHIP_MIN_E}E", hw.p_cores, hw.e_cores)
+        } else if hw.ada_24gb() {
+            "CPU topology not hybrid or not found".to_string()
+        } else {
+            "not an Ada card".to_string()
+        };
+        return (vec![NV24_ID], format!("NVIDIA card {card} GB (24 GB or more; {cpu})"));
+    }
+    match card {
+        14.. => (vec![NV16_ID], format!("NVIDIA card {card} GB (16 GB class)")),
+        10..=13 => (vec![NV12_ID], format!("NVIDIA card {card} GB (12 GB class)")),
+        _ => (vec![NV8_ID], format!("NVIDIA card {card} GB (8 GB class)")),
+    }
+}
+
+/// NVIDIA card (memory known) -> Hotline's tier ([`nvidia_tier`]); else 8 GB-class
+/// card -> 8gb-card; RAM <= 16 GB -> 16gb-ram added (after the card's, so it
+/// wins); both -> both, card first; else the default. Unknown sizes count as
+/// large.
 pub fn pick(hw: &Hw) -> Pick {
     let (card, ram) = (gb(hw.card_mb), gb(hw.ram_mb));
     let card8 = hw.card_mb > 0 && card <= CARD8_MAX_GB;
@@ -287,12 +429,18 @@ pub fn pick(hw: &Hw) -> Pick {
         (_, true) => format!("RAM {ram} GB ({RAM16_MAX_GB} GB or less)"),
         _ => format!("RAM {ram} GB (more than {RAM16_MAX_GB})"),
     };
-    let ids = match (card8, ram16) {
-        (true, true) => vec![CARD8_ID, RAM16_ID],
-        (true, false) => vec![CARD8_ID],
-        (false, true) => vec![RAM16_ID],
-        (false, false) => vec![DEFAULT_ID],
+    let (mut ids, card_why) = if hw.is_nvidia() && hw.card_mb > 0 {
+        nvidia_tier(hw)
+    } else {
+        (vec![if card8 { CARD8_ID } else { DEFAULT_ID }], card_why)
     };
+    if ram16 {
+        // The default sets nothing: with it, only RAM's preset applies.
+        if ids == [DEFAULT_ID] {
+            ids.clear();
+        }
+        ids.push(RAM16_ID);
+    }
     let mut why = format!("{card_why}, {ram_why}");
     if ids.len() > 1 {
         why.push_str("; card first, then RAM");
@@ -915,6 +1063,7 @@ VICTORY_BAD=1 & calc\r\n\r\n# VICTORY_COMMENTED=1\r\n";
             cores: 16,
             threads: 32,
             build: 26200,
+            ..Default::default()
         };
         assert_eq!(h.line(), "This PC: NVIDIA GeForce RTX 5080, 16 GB card, 32 GB RAM, 16 cores, Windows build 26200");
         assert_eq!(
@@ -923,7 +1072,154 @@ VICTORY_BAD=1 & calc\r\n\r\n# VICTORY_COMMENTED=1\r\n";
         );
         assert_eq!(maker(0x1002), "AMD");
         assert_eq!(maker(0x1234), "vendor 1234");
+        assert_eq!(maker(VENDOR_NVIDIA), "NVIDIA");
+        // A hybrid CPU shows its split.
+        assert_eq!(flagship_pc().line(), "This PC: NVIDIA GeForce RTX 4090, 24 GB card, 64 GB RAM, 24 cores (8P+16E), Windows build 26200");
     }
+
+    /// The reference flagship PC: RTX 4090 (24,564 MB as DXGI reports it),
+    /// i9-13900K (24 cores = 8 performance + 16 efficiency, 32 threads), 64 GB RAM.
+    fn flagship_pc() -> Hw {
+        Hw {
+            card: "NVIDIA GeForce RTX 4090".into(),
+            maker: maker(VENDOR_NVIDIA),
+            card_mb: 24_564,
+            ram_mb: 65_536,
+            cores: 24,
+            threads: 32,
+            build: 26200,
+            p_cores: 8,
+            e_cores: 16,
+        }
+    }
+
+    fn nv(card: &str, card_mb: u64, ram_gb: u64) -> Hw {
+        Hw { card: card.into(), maker: maker(VENDOR_NVIDIA), card_mb, ram_mb: ram_gb * 1024, threads: 12, ..Default::default() }
+    }
+
+    #[test]
+    fn hybrid_cores_from_efficiency_classes() {
+        // i9-13900K as Windows reports it: 8 P-cores at class 1, 16 E-cores at class 0.
+        let mut k = vec![1u8; 8];
+        k.extend([0u8; 16]);
+        assert_eq!(hybrid_split(&k), (8, 16));
+        // Three classes (a low-power island): the top class is P, every lower one E.
+        assert_eq!(hybrid_split(&[2, 2, 2, 2, 1, 1, 0, 0]), (4, 4));
+        // All cores alike, or nothing found: not hybrid.
+        assert_eq!(hybrid_split(&[0; 16]), (0, 0));
+        assert_eq!(hybrid_split(&[1; 8]), (0, 0));
+        assert_eq!(hybrid_split(&[]), (0, 0));
+        assert_eq!(hybrid_split(&[3]), (0, 0));
+    }
+
+    #[test]
+    fn flagship_is_an_ada_24gb_card_with_8p_16e() {
+        let f = flagship_pc();
+        assert!(f.is_nvidia() && f.nvidia_24gb() && f.ada_24gb() && f.hybrid() && f.flagship());
+        assert_eq!(pick(&f).ids, [NV24_ID, FLAGSHIP_ID], "the flagship sits on top of the 24 GB preset");
+        let w = pick(&f).why;
+        assert!(w.contains("flagship") && w.contains("8P+16E") && w.contains("RAM 64 GB (more than 16)"), "{w}");
+        // Same card, other CPUs: 24 GB tier only.
+        for (p, e) in [(0, 0), (8, 8), (6, 0), (6, 8), (8, 12)] {
+            let h = Hw { p_cores: p, e_cores: e, ..f.clone() };
+            assert!(!h.flagship(), "{p}P+{e}E");
+            assert_eq!(pick(&h).ids, [NV24_ID], "{p}P+{e}E");
+        }
+        // More cores than the 13900K (a 14900K is 8+16; a future 8+24) still qualify.
+        assert!(Hw { e_cores: 24, ..f.clone() }.flagship());
+        // 24 GB cards that are not Ada: the 24 GB tier, whatever the CPU.
+        for (name, mb) in [("NVIDIA GeForce RTX 3090", 24_576), ("NVIDIA GeForce RTX 5090", 32_607), ("NVIDIA GeForce RTX 3090 Ti", 24_564)] {
+            let h = Hw { card: name.into(), card_mb: mb, ..f.clone() };
+            assert!(h.nvidia_24gb() && !h.ada_24gb() && !h.flagship(), "{name}");
+            assert_eq!(pick(&h).ids, [NV24_ID], "{name}");
+        }
+        // A workstation Ada card and the 4090 D count as Ada.
+        for (name, mb) in [("NVIDIA RTX 6000 Ada Generation", 49_140), ("NVIDIA GeForce RTX 4090 D", 24_564)] {
+            assert!(Hw { card: name.into(), card_mb: mb, ..f.clone() }.flagship(), "{name}");
+        }
+        // The card needs 20,000 MB or more and must be NVIDIA's.
+        assert!(!Hw { card_mb: 19_999, ..f.clone() }.nvidia_24gb());
+        assert!(Hw { card_mb: 20_000, ..f.clone() }.nvidia_24gb());
+        assert!(!Hw { maker: maker(0x1002), card: "AMD Radeon RTX 4090-class".into(), ..f.clone() }.nvidia_24gb());
+        assert!(!Hw { maker: String::new(), ..f.clone() }.flagship());
+    }
+
+    #[test]
+    fn nvidia_tiers_by_card_memory() {
+        let ids = |card: &str, mb: u64| pick(&nv(card, mb, 32)).ids;
+        // As DXGI reports them (a little under the marketing size).
+        assert_eq!(ids("NVIDIA GeForce RTX 4090", 24_564), [NV24_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 3090", 24_576), [NV24_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 5090", 32_607), [NV24_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 4080", 16_376), [NV16_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 5080", 16_303), [NV16_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 4070 Ti SUPER", 16_376), [NV16_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 4070", 12_282), [NV12_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 3060", 12_288), [NV12_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 3080", 10_240), [NV12_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 4060 Ti", 8_188), [NV8_ID]);
+        assert_eq!(ids("NVIDIA GeForce RTX 3060 Laptop GPU", 6_144), [NV8_ID]);
+        // The edges: 14 GB (rounded) is the 16 GB class, 10 GB the 12 GB class, 20,000 MB the 24 GB class.
+        assert_eq!(ids("x", 13_824), [NV16_ID]);
+        assert_eq!(ids("x", 13_823), [NV12_ID]);
+        assert_eq!(ids("x", 9_728), [NV12_ID]);
+        assert_eq!(ids("x", 9_727), [NV8_ID]);
+        assert_eq!(ids("x", 19_999), [NV16_ID]);
+        assert_eq!(ids("x", 20_000), [NV24_ID]);
+        // 16 GB of RAM adds the RAM preset after the card's.
+        assert_eq!(pick(&nv("NVIDIA GeForce RTX 4070", 12_282, 16)).ids, [NV12_ID, RAM16_ID]);
+        assert_eq!(pick(&nv("NVIDIA GeForce RTX 4060", 8_188, 16)).ids, [NV8_ID, RAM16_ID]);
+        let both = pick(&nv("NVIDIA GeForce RTX 4060", 8_188, 16)).why;
+        assert!(both.contains("8 GB class") && both.contains("card first, then RAM"), "{both}");
+        let flagship_16gb_ram = Hw { ram_mb: 16 * 1024, ..flagship_pc() };
+        assert_eq!(pick(&flagship_16gb_ram).ids, [NV24_ID, FLAGSHIP_ID, RAM16_ID]);
+        // Memory not found: the default, as for any maker.
+        assert_eq!(pick(&nv("NVIDIA GeForce RTX 4090", 0, 64)).ids, [DEFAULT_ID]);
+    }
+
+    #[test]
+    fn other_makers_keep_the_original_rule() {
+        let amd = |mb: u64, ram_gb: u64| Hw { maker: maker(0x1002), card_mb: mb, ram_mb: ram_gb * 1024, ..Default::default() };
+        assert_eq!(pick(&amd(24_560, 64)).ids, [DEFAULT_ID], "an AMD 24 GB card is not a Hotline NVIDIA tier");
+        assert_eq!(pick(&amd(8_176, 32)).ids, [CARD8_ID]);
+        assert_eq!(pick(&amd(8_176, 16)).ids, [CARD8_ID, RAM16_ID]);
+        assert_eq!(pick(&amd(16_368, 16)).ids, [RAM16_ID]);
+        let intel = Hw { maker: maker(0x8086), card_mb: 4096, ..Default::default() };
+        assert_eq!(pick(&intel).ids, [CARD8_ID]);
+    }
+
+    #[test]
+    fn known_ids_order_and_picked_first() {
+        let mut ids: Vec<String> =
+            [NV8_ID, "zz", RAM16_ID, FLAGSHIP_ID, NV12_ID, DEFAULT_ID, NV24_ID, NV16_ID, "aa"].map(String::from).to_vec();
+        order(&mut ids);
+        assert_eq!(ids, [DEFAULT_ID, FLAGSHIP_ID, NV24_ID, NV16_ID, NV12_ID, NV8_ID, RAM16_ID, "aa", "zz"]);
+        // This PC's own presets lead the list the window cuts to MAX_SHOWN.
+        order_for(&mut ids, &[NV12_ID, RAM16_ID]);
+        assert_eq!(ids[..2], [NV12_ID, RAM16_ID]);
+        assert_eq!(ids[2..], [DEFAULT_ID, FLAGSHIP_ID, NV24_ID, NV16_ID, NV8_ID, "aa", "zz"]);
+        for id in KNOWN_IDS {
+            assert!(id.is_ascii() && !id.contains(' '), "{id}");
+        }
+        assert_eq!(KNOWN_IDS.len(), 8);
+    }
+
+    #[test]
+    fn snapshot_hw_specs() {
+        let h = parse_snapshot_hw("24,64,24,32,8,16,nvidia").unwrap();
+        assert!(h.flagship(), "{h:?}");
+        assert_eq!((h.card_mb, h.ram_mb, h.cores, h.threads, h.p_cores, h.e_cores), (24_576, 65_536, 24, 32, 8, 16));
+        assert_eq!(pick(&h).ids, [NV24_ID, FLAGSHIP_ID]);
+        let old = parse_snapshot_hw("16, 32, 8, 16").unwrap();
+        assert_eq!((old.maker.as_str(), old.p_cores, old.e_cores, old.card.as_str()), ("", 0, 0, "Snapshot card (16 GB)"));
+        assert_eq!(pick(&old).ids, [DEFAULT_ID]);
+        assert_eq!(pick(&parse_snapshot_hw("12,32,8,16,0,0,nvidia").unwrap()).ids, [NV12_ID]);
+        assert_eq!(pick(&parse_snapshot_hw("8,16,6,12,0,0,amd").unwrap()).ids, [CARD8_ID, RAM16_ID]);
+        for bad in ["", "1,2,3", "a,2,3,4", "16,32,8,16,8,16,nvidia,x", "16,32,8,16,0,0,3dfx", "16,32,8,-16"] {
+            assert_eq!(parse_snapshot_hw(bad), None, "{bad:?}");
+        }
+    }
+
 
     #[test]
     fn my_settings_template_sets_nothing() {

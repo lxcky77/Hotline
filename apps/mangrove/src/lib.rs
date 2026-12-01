@@ -15,6 +15,7 @@ pub mod art;
 pub mod bmp;
 pub mod choices;
 pub mod cmdfile;
+pub mod flavor;
 pub mod png;
 pub mod prepared;
 pub mod presets;

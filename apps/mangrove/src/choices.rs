@@ -21,7 +21,15 @@ pub enum Memory {
 impl Memory {
     pub const ALL: [Memory; 3] = [Memory::Normal, Memory::Ram16, Memory::Card8];
 
+    /// The `.cmd` this choice runs in the launcher family the window drives
+    /// ([`crate::flavor::current`]: the Mangrove names unless the window found
+    /// `play-hotline\`).
     pub fn cmd_file(self) -> &'static str {
+        crate::flavor::current().cmd_file(self)
+    }
+
+    /// The Mangrove family's launcher: one per memory class.
+    pub fn mangrove_cmd_file(self) -> &'static str {
         match self {
             Memory::Normal => "Play-mangrove.cmd",
             Memory::Ram16 => "Play-mangrove-16gb.cmd",
@@ -31,12 +39,17 @@ impl Memory {
 
     /// The text in the Memory list. Both non-default launchers are untested.
     pub fn label(self) -> &'static str {
-        match self {
-            Memory::Normal => "Normal",
-            Memory::Ram16 => "16 GB RAM (untested; includes the 8 GB card sweep)",
-            Memory::Card8 => "8 GB graphics card (untested)",
+        use crate::flavor::Flavor;
+        match (crate::flavor::current(), self) {
+            (_, Memory::Normal) => "Normal",
+            (Flavor::Mangrove, Memory::Ram16) => "16 GB RAM (untested; includes the 8 GB card sweep)",
+            (Flavor::Mangrove, Memory::Card8) => "8 GB graphics card (untested)",
+            // Hotline has one launcher; these two only ask for the matching presets' settings.
+            (Flavor::Hotline, Memory::Ram16) => "16 GB RAM (untested; same launcher, low-RAM settings in the preset)",
+            (Flavor::Hotline, Memory::Card8) => "8 GB graphics card (untested; same launcher, sweep in the preset)",
         }
     }
+
 
     pub fn key(self) -> &'static str {
         match self {

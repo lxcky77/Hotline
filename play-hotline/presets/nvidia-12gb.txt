@@ -1,0 +1,14 @@
+# NVIDIA 12 GB (RTX 4070 / 3060 12 GB)
+# status: untested
+#
+# For an NVIDIA card with 10 to 13 GB of its own memory (a 10 GB RTX 3080 too). Not run on such a
+# card with this build. On cards with 12 GB or less the exe allows only 512 MB of title
+# buffers with a copy in the card's own memory; a 16 GB card holds about 1000 MB. This preset
+# asks for 768 MB, between the two, as a first step; sweep it in Phase 2 on a real 12 GB card.
+# Risk: less room for texture copies. Copies still stop at 97 % of the card's budget.
+VICTORY_CARD_BUFFERS_MB=768
+#
+# Slot, commented out until measured: the room the texture queue keeps for render targets in
+# Series X mode (the exe's 3072 MB is a Series X figure; the launcher already keeps 1536 MB in
+# Series S mode). Preceded by a console x line it would apply to Series X only.
+# VICTORY_CARD_ROOM_FOR_TARGETS_MB=2048

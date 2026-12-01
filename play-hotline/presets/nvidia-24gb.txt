@@ -1,0 +1,18 @@
+# NVIDIA 24 GB+ (RTX 3090 / 4090 / 5090)
+# status: untested
+#
+# For an NVIDIA card with 24 GB or more of its own memory (DXGI reports 20,000 MB or more).
+# Automatic applies this alone for a 3090, 5090 or a 4090 without the flagship's CPU, and
+# under rtx4090-13900k.txt for the flagship PC. The launcher's own defaults were judged on a
+# 16 GB card, so the room a 24 GB card has beyond them is only marked here as slots, each
+# waiting for a measured A/B (docs/HOW-WE-MEASURE.md); nothing is guessed live.
+#
+# DLSS Quality: the launcher's own mode, written out. Run Get-DLSS.cmd once for the files.
+VICTORY_DLSS_MODE=quality
+#
+# Slots, commented out until measured on a 24 GB card:
+# Title buffers with a copy in the card's own memory (the 16 GB card holds about 1000 MB):
+# VICTORY_CARD_BUFFERS_MB=2048
+# With Resizable BAR on and upload_heaps=true in the log's "host capabilities" line: title
+# memory windows from RAM into the card's memory (unexplained T-poses once, so not default):
+# VICTORY_WINDOWS_BAR_MB=3072
