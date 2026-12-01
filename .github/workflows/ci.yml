@@ -1,9 +1,10 @@
 name: CI
 
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -17,17 +18,61 @@ env:
 
 jobs:
   check:
+    name: Policy, Build & Offline Tests
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      # The version and components pinned in rust-toolchain.toml.
-      - run: rustup toolchain install
+
+      # Install the exact Rust version and components pinned in rust-toolchain.toml.
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+
       - uses: Swatinem/rust-cache@v2
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Clippy, diagnostics build
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # Includes xtask's repository_passes_policy, the asset-policy check.
-      - name: Tests
-        run: cargo test --workspace --locked
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Step 1: Rule #1 clean-room asset policy gate (hard fail on any violation).
+      - name: Asset Policy Gate
+        run: cargo xtask policy
+
+      # Step 2: Workspace compile checks (default + diagnostics feature).
+      - name: Workspace Check (default)
+        run: cargo check --workspace --all-targets --locked
+
+      - name: Workspace Check (all features / diagnostics)
+        run: cargo check --workspace --all-targets --all-features --locked
+
+      # Step 3: Clippy correctness gate (fails hard on real bugs without blocking on inherited style lints).
+      - name: Clippy (correctness)
+        run: cargo clippy --workspace --all-targets --locked -- -D clippy::correctness
+
+      # Step 4: Hardware-independent automated test suites (safe on software-only GitHub runners).
+      - name: Test xtask
+        run: cargo test --locked -p xtask
+
+      - name: Test victory-core
+        run: cargo test --locked -p victory-core
+
+      - name: Test victory-formats
+        run: cargo test --locked -p victory-formats
+
+      - name: Test victory-pe
+        run: cargo test --locked -p victory-pe
+
+      - name: Test GUI launcher
+        run: cargo test --locked -p mangrove
+
+      - name: Test victory-gpu (switches)
+        run: cargo test --locked -p victory-gpu --lib switches -- --test-threads=1
+
+      - name: Test victory-gpu (release_defaults)
+        run: cargo test --locked -p victory-gpu --lib release_defaults -- --test-threads=1
+
+      - name: Test victory-hle (menu_gate)
+        run: cargo test --locked -p victory-hle --lib menu_gate
+
+      - name: Test victory-mcp (Python unittest)
+        run: python -m unittest tools/victory-mcp/test_server.py

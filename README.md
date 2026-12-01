@@ -124,8 +124,13 @@ play-hotline\Play-hotline.cmd
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Phase 1 (RTX 4090 + i9-13900K) milestones and Phase 2 (all PC setups) scaling plan |
 | [docs/HARDWARE-PROFILES.md](docs/HARDWARE-PROFILES.md) | Offline DXGI/CPU detection, preset tiers (`play-hotline/presets/`), and safety invariants |
 | [docs/HOW-WE-MEASURE.md](docs/HOW-WE-MEASURE.md) | Reproducible A/B benchmarking methodology |
+| [docs/BUILDING-AND-TESTING.md](docs/BUILDING-AND-TESTING.md) | Prerequisites, Cargo build commands, offline test matrix, and switch/golden maintenance |
+| [docs/DEBUGGING-AND-TRIAGE.md](docs/DEBUGGING-AND-TRIAGE.md) | Zero-rebuild diagnostic switches, TDR/DRED triage, and switch/`git bisect` playbook |
+| [docs/RELEASING.md](docs/RELEASING.md) | SemVer tags, `dev` -> `main` branching, production invariants, and release packaging checklist |
+| [docs/UPSTREAM-RADAR.md](docs/UPSTREAM-RADAR.md) | Tracked PC-port ecosystem watchlist, `scripts/upstream-radar.ps1`, and 6-question adoption rubric |
 | [docs/architecture.md](docs/architecture.md) | Core runtime, Direct3D 12 backend, and shader recompiler architecture |
 | [docs/asset-policy.md](docs/asset-policy.md) | Rule #1 clean-room asset policy (enforced via `cargo xtask policy`) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributor workflow, clean-room rules, PR checklist, and Phase 2 tier verification |
 | [CHANGES.md](CHANGES.md) | Hotline release changelog |
 | [CREDITS.md](CREDITS.md) | Full upstream foundations and contributor attributions |
 | [LICENSE](LICENSE) | GNU General Public License v3.0 |

@@ -1,0 +1,99 @@
+name: Bug Report
+description: Report a crash, TDR, visual glitch, ray-tracing issue, or performance regression in Hotline.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **Hotline**.
+        Before submitting, please run `play-hotline\Report-Log.cmd` to generate a sanitized `victory-report.txt` on your Desktop and check [docs/DEBUGGING-AND-TRIAGE.md](https://github.com/lxcky77/Hotline/blob/dev/docs/DEBUGGING-AND-TRIAGE.md).
+
+  - type: input
+    id: version
+    attributes:
+      label: Hotline Version / Commit
+      description: Release tag (e.g. `v0.1.0-dev.1`, `v0.1.0`) or short commit SHA shown on the F6 HUD.
+      placeholder: "v0.1.0-dev.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: hardware_tier
+    attributes:
+      label: Hardware Tier / Preset
+      description: Which hardware tier or auto-detected preset was active?
+      options:
+        - "Flagship (RTX 4090 + i9-13900K / 24 GB+)"
+        - "NVIDIA 24 GB+ (RTX 3090 / 4090 / 5090)"
+        - "NVIDIA 16 GB (RTX 4080 / 5080 / 4070 Ti SUPER)"
+        - "NVIDIA 12 GB (RTX 4070 / 3060 12 GB / 3080 10 GB)"
+        - "NVIDIA 8 GB (RTX 4060 / 3070 / Laptop)"
+        - "16 GB System RAM Overlay"
+        - "General PC (AMD / Intel GPU)"
+        - "Custom / Manual"
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware_specs
+    attributes:
+      label: Exact Hardware & OS Specs
+      description: GPU model + NVIDIA/vendor driver version, Resizable BAR state, CPU, System RAM, Windows version & build number (e.g. Windows 11 24H2 build 26100).
+      placeholder: |
+        GPU: RTX 4090 24 GB (Driver 572.xx, ReBAR ON)
+        CPU: Intel Core i9-13900K (8P+16E)
+        RAM: 64 GB DDR5
+        OS: Windows 11 24H2 (26100)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: launch_mode
+    attributes:
+      label: Console & Ray Tracing Mode
+      options:
+        - "Series X + RT ON (x rt — default)"
+        - "Series X + Raster (x raster)"
+        - "Series S + RT ON (s rt)"
+        - "Series S + Raster (s raster)"
+        - "Series X + RT ON + DLSS Frame Gen (fg)"
+        - "Other (specify below)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: overrides
+    attributes:
+      label: Custom Switches (`my-settings.txt` or CLI Arguments)
+      description: List any overrides in `play-hotline\my-settings.txt` or extra launcher arguments (`safe`, `fastcopy`, `30`, `fg`), or write `None`.
+      placeholder: "None"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened & Steps to Reproduce
+      description: Describe the visual glitch, crash/TDR code (e.g. `0x887A0005`), or frame-time regression, plus exact steps to reproduce. Note whether `safe` mode or `VICTORY_WINDOWS_BAR_MB=0` changes the behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: report_txt
+    attributes:
+      label: Sanitized `victory-report.txt`
+      description: Paste or drag-and-drop `victory-report.txt` produced by `play-hotline\Report-Log.cmd`.
+      render: text
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: clean_room
+    attributes:
+      label: Clean-Room Compliance
+      options:
+        - label: I confirm this report contains ZERO game files, proprietary assets, shader dumps, memory dumps, or personal file paths.
+          required: true
+        - label: I verified I am running a clean-room copy supplied locally and did not bundle third-party binaries into the repository.
+          required: true

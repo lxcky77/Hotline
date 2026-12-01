@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Debugging & Triage Playbook
+    url: https://github.com/lxcky77/Hotline/blob/dev/docs/DEBUGGING-AND-TRIAGE.md
+    about: Step-by-step zero-rebuild switch diagnostics, TDR triage, and bisection guide.
+  - name: Hardware Profiles & Presets
+    url: https://github.com/lxcky77/Hotline/blob/dev/docs/HARDWARE-PROFILES.md
+    about: Check auto-detected GPU/CPU tiers and how to customize play-hotline/my-settings.txt.
+  - name: Building & Testing Guide
+    url: https://github.com/lxcky77/Hotline/blob/dev/docs/BUILDING-AND-TESTING.md
+    about: Prerequisites, Cargo commands, and offline verification matrix.
