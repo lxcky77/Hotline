@@ -379,7 +379,8 @@ pub(crate) type Uav = (u8, u32, usize, Option<[u32; 10]>);
 /// table UAVs are `uavs`: notes or clears what it wrote. Only while the
 /// ray-tracing structure builder has not run whole.
 pub(crate) fn after(list: &HostList, (pass, mode): (Pass, &Mode), hash: &str, uavs: &[Uav]) {
-    if crate::pipeline::builder_whole() {
+    // (`VICTORY_HW_RT`: the card traces the host's structures from the start.)
+    if crate::pipeline::builder_whole() || crate::hwrt::active() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| tracing::info!("the ray-tracing structures are built: VICTORY_REFLECTION no longer acts"));
         return;

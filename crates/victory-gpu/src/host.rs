@@ -3364,6 +3364,10 @@ struct Deferred {
     /// indirect arguments; 0 if none. It stays readable until the next
     /// clamp into it ([`HostList::indirect_state`]).
     indirect_readable: usize,
+    /// What of ours the list's commands use and that may be used again only
+    /// once the list has run its last time: let go when it is reset
+    /// ([`HostList::hold`]).
+    held: Vec<Box<dyn Send>>,
 }
 
 impl Deferred {
@@ -3447,6 +3451,7 @@ impl Deferred {
         self.budget_zeroed = false;
         self.a0_zeroed = false;
         self.indirect_readable = 0;
+        self.held.clear();
     }
 
     /// The steps recorded last write title memory. A copy already recorded on the GPU

@@ -85,9 +85,11 @@ pub(crate) fn min_bytes() -> u64 {
     })
 }
 
-/// Whether the switch is on now.
+/// Whether the switch is on now. Never with hardware ray tracing
+/// (`VICTORY_HW_RT=1`): every shader write is copied back then, as
+/// `crate::memclass::held_off` holds it for `unified_back`.
 pub(crate) fn on() -> bool {
-    crate::perf::WC_NO_BACK.on()
+    crate::perf::WC_NO_BACK.on() && !crate::hwrt::requested()
 }
 
 /// A copy's state (`Shadow::wc_state`).

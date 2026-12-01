@@ -268,6 +268,7 @@ pub(super) fn late_line(frames: f64) {
     }
     card_steps::log(frames);
     crate::copykeep::line();
+    crate::hwrt::report_line(frames);
     if crate::perf::send_free_first() {
         let f: Vec<f64> = FREE_FIRST.iter().map(|f| f.swap(0, Ordering::Relaxed) as f64 / frames).collect();
         tracing::info!(

@@ -304,14 +304,18 @@ pub(crate) fn mode_of(text: &str, held_off: bool) -> Mode {
     }
 }
 
-/// Whether ray-traced lighting is on (`VICTORY_BVH_BUILDER=1`, the launchers'
-/// `rt`): the structure builder runs and shaders walk what it built.
-pub(crate) fn ray_traced_lighting(builder: Option<&std::ffi::OsStr>) -> bool {
-    builder.is_some_and(|v| v == "1")
+/// Whether ray-traced lighting is on: the structure builder runs and shaders
+/// walk what it built (`VICTORY_BVH_BUILDER=1`, the launchers' `rt`), or the
+/// card traces the host's structures (`hardware`: `VICTORY_HW_RT=1`,
+/// [`crate::hwrt`]; with writes left on the card its lighting swapped between
+/// two states every frame, trustno1-coder/VIctory-NVIDIA 9a427c14).
+pub(crate) fn ray_traced_lighting(builder: Option<&std::ffi::OsStr>, hardware: bool) -> bool {
+    hardware || builder.is_some_and(|v| v == "1")
 }
 
 /// `unified_back` is held at `0` for the whole run with ray-traced lighting
-/// on, whatever the switch, the mod menu or the control port say: upstream
+/// on ([`ray_traced_lighting`]: the title's builder or hardware ray tracing),
+/// whatever the switch, the mod menu or the control port say: upstream
 /// made #3838's set its default but not under hardware ray tracing, after
 /// testers saw the ray-traced lighting blink with it (the first case seen of
 /// the title reading memory the set leaves on the card). Read once.
@@ -322,9 +326,12 @@ pub(crate) fn held_off() -> bool {
     }
     static HELD: OnceLock<bool> = OnceLock::new();
     *HELD.get_or_init(|| {
-        let held = ray_traced_lighting(std::env::var_os("VICTORY_BVH_BUILDER").as_deref());
+        // (First: with both set it makes `VICTORY_BVH_BUILDER` `0`.)
+        let hardware = crate::hwrt::requested();
+        let held = ray_traced_lighting(std::env::var_os("VICTORY_BVH_BUILDER").as_deref(), hardware);
         if held {
-            tracing::info!("unified_back is held at 0 for this run: ray-traced lighting is on (VICTORY_BVH_BUILDER=1)");
+            let by = if hardware { "VICTORY_HW_RT=1" } else { "VICTORY_BVH_BUILDER=1" };
+            tracing::info!("unified_back is held at 0 for this run: ray-traced lighting is on ({by})");
         }
         held
     })

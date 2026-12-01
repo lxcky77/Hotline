@@ -8355,6 +8355,8 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
     // O(1) here; the sweep walks them -- a walk on this thread cost 975 ms of
     // every second of a load.
     crate::resource::unmapped(at as u64, len as u64);
+    // Host acceleration structures keyed there go too (`VICTORY_HW_RT`).
+    crate::hwrt::title_memory_freed(at, len);
     let mut g = title_memory_changed(at, len);
     if CHANGING.get().0 && len != 0 {
         CHANGING.set((true, true));

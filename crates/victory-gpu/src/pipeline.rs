@@ -382,6 +382,7 @@ fn translate(container: &[u8], masked: bool) -> Result<Translated, String> {
         .map(|p| p.used)
         .unwrap_or_default();
     let tables = crate::draw::TablePlan::new(&used, &host.root_indexed_views);
+    crate::hwrt::note_program(container, &host.ray_queries);
     Ok(Translated {
         host,
         threads,
@@ -621,6 +622,15 @@ pub(crate) fn builder_rests(why: &'static str) {
 #[cfg(windows)]
 pub(crate) fn builder_whole() -> bool {
     BUILDER.lock().unwrap_or_else(|e| e.into_inner()).whole
+}
+
+/// Whether the title's rays find what is there this frame: its structure
+/// builder runs, or hardware ray tracing (`VICTORY_HW_RT=1`, [`crate::hwrt`])
+/// builds the structures. The stand-ins for traced light (`crate::ambient`)
+/// stand aside then.
+#[cfg(windows)]
+pub(crate) fn rays_found() -> bool {
+    builder_runs() || crate::hwrt::active()
 }
 
 /// At a dispatch of a builder pipeline: whether the builder runs (see

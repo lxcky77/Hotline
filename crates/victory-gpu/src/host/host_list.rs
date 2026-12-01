@@ -1,5 +1,12 @@
 use super::*;
 
+impl Drop for HostList {
+    /// An upscaling it recorded and never submitted goes with it.
+    fn drop(&mut self) {
+        crate::streamline::discard_pending(*self.upscale.get_mut());
+    }
+}
+
 impl HostList {
     /// The timestamp heap and its read-back buffer (diagnostics, timing on).
     #[cfg(feature = "diagnostics")]
@@ -152,7 +159,7 @@ impl HostList {
         let started = std::time::Instant::now();
         let _resetting = crate::timeline::span("resetting a host list");
         self._alive.used();
-        self.upscale.store(0, Ordering::Relaxed);
+        crate::streamline::discard_pending(self.take_upscale());
         self.hudless.store(0, Ordering::Relaxed);
         *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.pass_note.clear();
@@ -1218,6 +1225,13 @@ impl HostList {
         self.keep_as(object, *ONCE.get_or_init(|| std::env::var("VICTORY_CPU2_KEEP_ONCE").map_or(true, |v| v.trim() != "0")));
     }
 
+    /// Keeps `object` until the list is reset, after its last execution:
+    /// what it gives back when dropped is used again only then (the scratch
+    /// memory of `crate::hwrt`'s structure builds).
+    pub(crate) fn hold(&self, object: Box<dyn Send>) {
+        self.deferred().held.push(object);
+    }
+
     /// [`HostList::keep`], once per object (`once`) or every time.
     pub(super) fn keep_as(&self, object: &impl Interface, once: bool) {
         let raw = object.as_raw() as usize;
@@ -1247,7 +1261,7 @@ impl HostList {
 
     /// The list recorded upscaling `id` (`crate::streamline`).
     pub(crate) fn mark_upscale(&self, id: u64) {
-        self.upscale.store(id, Ordering::Relaxed);
+        crate::streamline::discard_pending(self.upscale.swap(id, Ordering::Relaxed));
     }
 
     /// The upscaling the list recorded, taken (0 for none).

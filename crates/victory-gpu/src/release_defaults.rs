@@ -244,9 +244,11 @@ fn unified_back_is_off_by_default_and_under_ray_traced_lighting() {
     assert!(rt.contains(r#"Play-mangrove.cmd" s rt)"#) && rt.contains(r#"Play-mangrove.cmd" %1 rt)"#), "rt is the 2nd argument");
 
     // The exe: the builder's variable as the launchers set it.
-    assert!(m::ray_traced_lighting(Some(std::ffi::OsStr::new("1"))));
+    assert!(m::ray_traced_lighting(Some(std::ffi::OsStr::new("1")), false));
+    // Hardware ray tracing (`VICTORY_HW_RT=1`) holds it too, whatever the builder's says.
+    assert!(m::ray_traced_lighting(None, true) && m::ray_traced_lighting(Some(std::ffi::OsStr::new("0")), true));
     for v in [None, Some(""), Some("0"), Some("2")] {
-        assert!(!m::ray_traced_lighting(v.map(std::ffi::OsStr::new)), "{v:?}");
+        assert!(!m::ray_traced_lighting(v.map(std::ffi::OsStr::new), false), "{v:?}");
     }
     for text in crate::perf::UNIFIED_BACK.choices {
         assert_eq!(m::mode_of(text, true), m::Mode::Off, "{text} held off");
