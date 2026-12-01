@@ -57,21 +57,55 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     let tick = now();
     // A full pool can become idle while another subsystem needs the VRAM.
     // A busy allocator observes the new limit on its next allocation or tick.
-    // (The blocks let go of: dropped under the lock, as before, or with
-    // `sweep_aside` after it and apart, `crate::host::sweep_spares`.)
-    let aside = crate::perf::sweep_aside();
-    if let Ok(mut pool) = TEXTURES.try_lock() {
-        let gone = pool.reclaim(tick, limit, true);
-        if aside {
-            drop(pool);
-        }
-        crate::host::sweep_spares(crate::host::swept::BLOCKS, gone.len(), gone);
+    // (The blocks let go of: dropped under the lock, as before; or after it
+    // with `VICTORY_POOL_SWEEP_UNLOCK=1` or `sweep_aside`, `crate::host::sweep_spares`.)
+    let unlock = crate::perf::sweep_aside() || pool_sweep_unlock();
+    sweep_pool(&TEXTURES, tick, limit, unlock);
+    sweep_pool(&STAGING, tick, staging_limit, unlock);
+}
+
+/// `VICTORY_POOL_SWEEP_UNLOCK=1` (off by default; `VICTORY_AB` can switch it):
+/// lets go of a pool's allocator mutex before the sweep drops retired blocks
+/// (after trustno1-coder/VIctory-NVIDIA#4393), even when `sweep_aside` is off.
+/// Off: retired blocks are dropped under the lock, as before (unless
+/// `sweep_aside` is on).
+fn pool_sweep_unlock() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_POOL_SWEEP_UNLOCK") {
+        return on;
     }
-    if let Ok(mut pool) = STAGING.try_lock() {
-        let gone = pool.reclaim(tick, staging_limit, true);
-        if aside {
-            drop(pool);
-        }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| parse_pool_sweep_unlock(std::env::var("VICTORY_POOL_SWEEP_UNLOCK").ok().as_deref()))
+}
+
+fn parse_pool_sweep_unlock(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
+/// Reclaims empty blocks past `limit` under `try_lock()`, then releases the
+/// allocator mutex before invoking `release` on the retired blocks.
+fn reclaim_outside_lock<B: Clone>(
+    pool: &Mutex<Pool<'_, B>>,
+    tick: u64,
+    limit: usize,
+    release: impl FnOnce(Vec<Block<B>>),
+) {
+    let gone = match pool.try_lock() {
+        Ok(mut pool) => pool.reclaim(tick, limit, true),
+        Err(_) => return,
+    };
+    // D3D12 Release may enter the driver for milliseconds. The allocator
+    // lock has gone, so other threads can allocate/return pieces meanwhile.
+    release(gone);
+}
+
+fn sweep_pool<B: Clone + 'static>(pool: &Mutex<Pool<'_, B>>, tick: u64, limit: usize, unlock: bool) {
+    if unlock {
+        reclaim_outside_lock(pool, tick, limit, |gone| {
+            crate::host::sweep_spares(crate::host::swept::BLOCKS, gone.len(), gone);
+        });
+    } else if let Ok(mut pool) = pool.try_lock() {
+        let gone = pool.reclaim(tick, limit, true);
         crate::host::sweep_spares(crate::host::swept::BLOCKS, gone.len(), gone);
     }
 }
@@ -1014,5 +1048,94 @@ mod tests {
         }
         let _ = pool.take(BLOCK / 2, 512, 3 * REST, || None).unwrap();
         assert_eq!(pool.blocks(), 2);
+    }
+
+    #[test]
+    fn slow_block_release_keeps_the_allocator_lock_available() {
+        use std::sync::{Arc, mpsc};
+        use std::time::Duration;
+        struct Release {
+            entered: mpsc::Sender<()>,
+            finish: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.entered.send(()).unwrap();
+                self.finish.lock().unwrap().recv().unwrap();
+            }
+        }
+        static LIMIT: AtomicUsize = AtomicUsize::new(0);
+        let (entered, entered_rx) = mpsc::channel();
+        let (finish, finish_rx) = mpsc::channel();
+        let pool = Arc::new(Mutex::new(Pool::new(0, &LIMIT)));
+        pool.lock().unwrap().add(Arc::new(Release { entered, finish: Mutex::new(finish_rx) }), 0);
+        let working = pool.clone();
+        let thread = std::thread::spawn(move || reclaim_outside_lock(&working, REST, 0, drop));
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        // The simulated driver is still inside Release. Its block has
+        // already left the index, and an allocator can proceed meanwhile.
+        let observed = pool.try_lock().ok().map(|p| (p.blocks(), p.counts[4]));
+        finish.send(()).unwrap();
+        thread.join().unwrap();
+        assert_eq!(observed, Some((0, 1)));
+    }
+
+    #[test]
+    fn pool_sweep_unlock_defaults_off_and_controls_lock_lifetime() {
+        use std::sync::{Arc, TryLockError, mpsc};
+        use std::time::Duration;
+        for off in [None, Some(""), Some("0"), Some(" 0 "), Some("false"), Some("true"), Some("2")] {
+            assert!(!parse_pool_sweep_unlock(off), "{off:?}");
+        }
+        for on in [Some("1"), Some(" 1 ")] {
+            assert!(parse_pool_sweep_unlock(on), "{on:?}");
+        }
+        if std::env::var_os("VICTORY_POOL_SWEEP_UNLOCK").is_none() {
+            assert!(!pool_sweep_unlock(), "VICTORY_POOL_SWEEP_UNLOCK must default to off");
+        }
+        // Busy pool stays skipped without blocking.
+        static LIMIT: AtomicUsize = AtomicUsize::new(0);
+        let busy = Mutex::new(Pool::new(0, &LIMIT));
+        busy.lock().unwrap().add(42u64, 0);
+        {
+            let _held = busy.lock().unwrap();
+            reclaim_outside_lock(&busy, REST, 0, drop);
+        }
+        assert_eq!(busy.lock().unwrap().blocks(), 1);
+
+        if crate::perf::sweep_aside() {
+            return;
+        }
+        struct Release {
+            entered: mpsc::Sender<()>,
+            finish: Mutex<mpsc::Receiver<()>>,
+        }
+        impl Drop for Release {
+            fn drop(&mut self) {
+                self.entered.send(()).unwrap();
+                self.finish.lock().unwrap().recv().unwrap();
+            }
+        }
+        for unlock in [false, true] {
+            let (entered, entered_rx) = mpsc::channel();
+            let (finish, finish_rx) = mpsc::channel();
+            let pool = Arc::new(Mutex::new(Pool::new(0, &LIMIT)));
+            pool.lock().unwrap().add(Arc::new(Release { entered, finish: Mutex::new(finish_rx) }), 0);
+            let working = pool.clone();
+            let thread = std::thread::spawn(move || sweep_pool(&working, REST, 0, unlock));
+            entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            if unlock {
+                let observed = pool.try_lock().ok().map(|p| (p.blocks(), p.counts[4]));
+                assert_eq!(observed, Some((0, 1)), "unlocked sweep must release lock before drop");
+            } else {
+                assert!(
+                    matches!(pool.try_lock(), Err(TryLockError::WouldBlock)),
+                    "default locked sweep must preserve holding lock during drop"
+                );
+            }
+            finish.send(()).unwrap();
+            thread.join().unwrap();
+            assert_eq!(pool.lock().unwrap().blocks(), 0);
+        }
     }
 }

@@ -324,6 +324,16 @@ pub(crate) enum Lazy {
     Never,
 }
 
+/// Whether any active lazy-landing slot overlaps `[at, at + len)`.
+/// Lock-free (`ACTIVE` fast path + atomic slot bounds).
+pub(crate) fn has_slot(at: usize, len: usize) -> bool {
+    if len == 0 || ACTIVE.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let end = at.saturating_add(len);
+    SLOTS_.iter().any(|s| s.meets(at, end))
+}
+
 /// The slot of copy `id` of title memory `[start, start + len)`, whose CPU
 /// side is at `data`, if it may be lazy (`allowed`: what the copy itself
 /// says, see the file).
@@ -374,6 +384,9 @@ pub(crate) fn slot_for(id: u64, start: usize, len: usize, data: usize, allowed: 
         slot.end.store(end, Ordering::Release);
     }
     ACTIVE.fetch_add(1, Ordering::AcqRel);
+    // Publish slot bounds + ACTIVE first, then unarm any overlapping card-skip
+    // guards (`VICTORY_WATCH_SKIP_CARD`) so lazy landing never races with them.
+    crate::watch::card_memory_invalidated(start, len);
     tracing::info!(
         copy = id,
         at = format_args!("{start:#x}"),
