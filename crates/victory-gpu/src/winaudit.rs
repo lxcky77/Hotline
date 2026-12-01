@@ -208,6 +208,8 @@ pub(crate) struct Seen {
     pub written: bool,
     /// It has a second side (in card memory, or in the PC's).
     pub two_sided: bool,
+    /// It lies in card memory the CPU maps.
+    pub mapped: bool,
     /// Bytes between the lowest and highest address ever asked for in it.
     pub asked: u64,
 }
@@ -242,6 +244,7 @@ pub(crate) struct Ages {
     pub idle_free: u64,
     pub written: u64,
     pub two_sided: u64,
+    pub mapped: u64,
     pub asked: u64,
 }
 
@@ -265,6 +268,9 @@ impl Ages {
         if seen.two_sided {
             self.two_sided += seen.bytes;
         }
+        if seen.mapped {
+            self.mapped += seen.bytes;
+        }
         self.asked += seen.asked.min(seen.bytes);
     }
 
@@ -275,7 +281,7 @@ impl Ages {
             .map(|(name, [n, bytes])| format!("{name} {} MB ({n})", bytes / MB))
             .collect();
         format!(
-            "{} windows {} MB: {}; of those idle 1 s or more, {} MB held by a list or slot and {} MB held by nothing; shaders may write {} MB; two-sided {} MB; between the lowest and highest address asked for {} MB",
+            "{} windows {} MB: {}; of those idle 1 s or more, {} MB held by a list or slot and {} MB held by nothing; shaders may write {} MB; two-sided {} MB; card-mapped {} MB; between the lowest and highest address asked for {} MB",
             self.count,
             self.bytes / MB,
             by.join(", "),
@@ -283,6 +289,7 @@ impl Ages {
             self.idle_free / MB,
             self.written / MB,
             self.two_sided / MB,
+            self.mapped / MB,
             self.asked / MB,
         )
     }
@@ -613,7 +620,8 @@ fn report(
     let [blocks, empty] = crate::pool::audit_staging();
     let [sends, sends_bytes] = crate::host::audit_send_spare();
     let [scratch_spare, scratch_alive] = crate::host::audit_scratch();
-    let heaps: String = [(crate::bufferheaps::Kind::Card, "card"), (crate::bufferheaps::Kind::Title, "title")]
+    use crate::bufferheaps::Kind;
+    let heaps: String = [(Kind::Card, "card"), (Kind::Title, "title"), (Kind::Bar, "card-mapped")]
         .into_iter()
         .filter(|&(kind, _)| crate::bufferheaps::on(kind))
         .map(|(kind, name)| {
@@ -631,6 +639,9 @@ fn report(
             )
         })
         .collect();
+    if let Some(text) = crate::shadow::bar_windows::audit() {
+        tracing::info!(frame = crate::frame::current(), "window audit (5 s), {text}");
+    }
     let p = probes();
     tracing::info!(
         "window audit (5 s), other host memory: view-byte copies {exact} ({} MB), resting in their pool {pooled} ({} MB); \
@@ -658,7 +669,7 @@ mod tests {
     use super::*;
 
     fn seen(mb: u64, idle_frames: u64, idle_ms: u64, held: bool) -> Seen {
-        Seen { bytes: mb * MB, idle_frames, idle_ms, held, written: false, two_sided: false, asked: mb * MB / 2 }
+        Seen { bytes: mb * MB, idle_frames, idle_ms, held, written: false, two_sided: false, mapped: false, asked: mb * MB / 2 }
     }
 
     #[test]
@@ -679,6 +690,9 @@ mod tests {
         assert_eq!((ages.idle_held, ages.idle_free), (4 * MB, 16 * MB));
         assert_eq!(ages.asked, 16 * MB);
         assert!(ages.text().contains("7 windows 32 MB: in the last 4 frames 8 MB (2), idle <1 s 4 MB (1)"), "{}", ages.text());
+        ages.add(&Seen { mapped: true, ..seen(12, 0, 0, true) });
+        assert_eq!((ages.mapped, ages.two_sided), (12 * MB, 0));
+        assert!(ages.text().contains("two-sided 0 MB; card-mapped 12 MB; between"), "{}", ages.text());
     }
 
     #[test]

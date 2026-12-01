@@ -1,11 +1,13 @@
 //! Long-lived small buffers placed in heaps of [`HEAP`] bytes, each heap made
 //! resident and waited for once, instead of committed resources of their own
-//! (both default off):
+//! (all default off):
 //!
 //! - `VICTORY_CARD_BUFFER_HEAPS=1`: the card sides of title buffers' copies
 //!   and the hashes of their pieces (the card's memory);
 //! - `VICTORY_TITLE_BUFFER_HEAPS=1`: title buffers' copies in the PC's memory
-//!   shared with the card (the CPU maps them).
+//!   shared with the card (the CPU maps them);
+//! - `VICTORY_BAR_BUFFER_HEAPS=1`: windows of title memory in card memory the
+//!   CPU maps (`crate::shadow::bar_windows`, `VICTORY_WINDOWS_BAR_MB`).
 //!
 //! Why: every committed one is a `MakeResident` and a mapping wait of its own
 //! (a round trip on a queue of ours), and the world's entry makes thousands
@@ -33,13 +35,14 @@
 //! The title kind's heaps are shared memory: each is counted once, whole, as
 //! it is made (the budget's "made since the last look", and
 //! `VICTORY_OTHER_COUNT`'s "title buffers" until the heap itself goes). A
-//! buffer placed in one is not counted again.
+//! buffer placed in one is not counted again. The other kinds' heaps are the
+//! card's memory and are in neither count.
 //!
 //! A piece used before still holds the old buffer's bytes, while a committed
 //! buffer starts as zeros, and the compare on the card takes every byte that
 //! differs between a copy's two sides for a shader's write. So [`Placed`]
 //! says when a piece is stale and the caller makes it good: a mapped one is
-//! zeroed by the CPU, a copy's card side is sent up whole from its CPU side
+//! zeroed by the CPU (through the bus for a window's, outside every lock), a copy's card side is sent up whole from its CPU side
 //! before anything reads it, and the hashes are made whole anyway.
 //!
 //! A heap with no buffer alive and no piece waiting goes after [`REST_MS`],
@@ -74,15 +77,38 @@ pub(crate) enum Kind {
     Card = 0,
     /// The PC's, shared with the card, mapped by the CPU (write-back).
     Title = 1,
+    /// The card's own, mapped by the CPU (`D3D12_HEAP_TYPE_GPU_UPLOAD`: a
+    /// resizable BAR; the caller has asked that the device offers it).
+    Bar = 2,
 }
 
-const SWITCH: [&str; 2] = ["VICTORY_CARD_BUFFER_HEAPS", "VICTORY_TITLE_BUFFER_HEAPS"];
-const WHAT: [&str; 2] = ["card", "title"];
+/// The kinds, as they are numbered.
+const KINDS: [Kind; 3] = [Kind::Card, Kind::Title, Kind::Bar];
+const SWITCH: [&str; 3] = ["VICTORY_CARD_BUFFER_HEAPS", "VICTORY_TITLE_BUFFER_HEAPS", "VICTORY_BAR_BUFFER_HEAPS"];
+const WHAT: [&str; 3] = ["card", "title", "card-mapped"];
 
 /// Whether `kind`'s switch is `1`, read once.
 pub(crate) fn on(kind: Kind) -> bool {
-    static ON: [OnceLock<bool>; 2] = [const { OnceLock::new() }; 2];
+    #[cfg(test)]
+    if kind == Kind::Bar
+        && let Some(on) = BAR_HERE.get()
+    {
+        return on;
+    }
+    static ON: [OnceLock<bool>; 3] = [const { OnceLock::new() }; 3];
     *ON[kind as usize].get_or_init(|| std::env::var(SWITCH[kind as usize]).is_ok_and(|v| v.trim() == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    static BAR_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: this thread's `VICTORY_BAR_BUFFER_HEAPS`, or `None` for the
+/// environment's.
+#[cfg(test)]
+pub(crate) fn set_bar_here(on: Option<bool>) {
+    BAR_HERE.set(on);
 }
 
 /// Free bytes of one heap as spans `(offset, length)`, in order, no two
@@ -250,6 +276,13 @@ impl<H: Clone> Heaps<H> {
         Some(Piece { block, offset, heap: b.heap.clone(), stale })
     }
 
+    /// Whether a heap there is has `size` bytes (a multiple of [`LINE`]) in
+    /// one piece.
+    fn has(&mut self, size: u64, landed: u64) -> bool {
+        self.settle(landed);
+        self.blocks.iter().flatten().any(|b| b.free.best(size).is_some())
+    }
+
     /// A new heap.
     fn add(&mut self, heap: H, now: u64) {
         let block =
@@ -344,10 +377,10 @@ impl<H: Clone> Heaps<H> {
     }
 }
 
-static HEAPS: [Mutex<Heaps<ID3D12Heap>>; 2] = [const { Mutex::new(Heaps::new()) }; 2];
+static HEAPS: [Mutex<Heaps<ID3D12Heap>>; 3] = [const { Mutex::new(Heaps::new()) }; 3];
 
 /// Since the start, by kind: buffers placed, heaps made.
-static MADE: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
+static MADE: [[AtomicU64; 2]; 3] = [const { [const { AtomicU64::new(0) }; 2] }; 3];
 
 fn lock(kind: Kind) -> std::sync::MutexGuard<'static, Heaps<ID3D12Heap>> {
     HEAPS[kind as usize].lock().unwrap_or_else(|e| e.into_inner())
@@ -368,6 +401,7 @@ fn heap(device: &ID3D12Device, kind: Kind) -> Option<ID3D12Heap> {
             MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
             ..Default::default()
         },
+        Kind::Bar => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() },
     };
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: HEAP,
@@ -378,7 +412,11 @@ fn heap(device: &ID3D12Device, kind: Kind) -> Option<ID3D12Heap> {
     let mut made: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
     if let Err(e) = unsafe { device.CreateHeap(&desc, &mut made) } {
-        crate::residency::allocation_error(&e);
+        // (For a window there is the PC's memory still: no reason for what
+        // uploads there to hold back.)
+        if kind != Kind::Bar {
+            crate::residency::allocation_error(&e);
+        }
         tracing::warn!(error = %e, kind = WHAT[kind as usize], "no heap of buffers");
         return None;
     }
@@ -431,6 +469,14 @@ pub(crate) unsafe fn buffer(device: &ID3D12Device, kind: Kind, desc: &D3D12_RESO
     }
     // SAFETY: as the caller's.
     unsafe { place(device, &HEAPS[kind as usize], kind, desc, crate::host::heap_landed_ticket, crate::host::next_flight_ticket) }
+}
+
+/// The bytes of memory a buffer of `size` bytes would add to what `kind`'s
+/// heaps hold already: 0 where one has the room (unless another thread takes
+/// it first), else a heap.
+pub(crate) fn growth(kind: Kind, size: u64) -> u64 {
+    let landed = crate::host::heap_landed_ticket();
+    if lock(kind).has(size.max(1).next_multiple_of(LINE), landed) { 0 } else { HEAP }
 }
 
 /// [`buffer`] in `heaps`, whatever the switches; `landed` says up to which
@@ -488,7 +534,7 @@ unsafe fn place(
 
 /// Lets go of the heaps nothing is alive in (the sweep, once a second).
 pub(crate) fn trim() {
-    for kind in [Kind::Card, Kind::Title] {
+    for kind in KINDS {
         if on(kind) {
             // (A statement of its own: the lock is not held for the release.)
             let gone = lock(kind).trim(crate::host::now_ms(), crate::host::heap_landed_ticket());
@@ -600,3 +646,153 @@ fn tell_when_gone(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod bar_tests {
+    use super::*;
+
+    const MB: u64 = 1 << 20;
+
+    fn desc(width: u64) -> D3D12_RESOURCE_DESC {
+        D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: width,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            ..Default::default()
+        }
+    }
+
+    fn device() -> Option<&'static crate::host::Host> {
+        let host = crate::host::host().filter(|h| h.mapped_card_memory());
+        if host.is_none() {
+            println!("SKIPPED: no card memory the CPU maps");
+        }
+        host
+    }
+
+    #[test]
+    fn every_kind_has_its_own_switch_and_name() {
+        for (i, kind) in KINDS.into_iter().enumerate() {
+            assert_eq!(kind as usize, i);
+        }
+        assert_eq!(SWITCH[Kind::Bar as usize], "VICTORY_BAR_BUFFER_HEAPS");
+        assert_eq!(WHAT[Kind::Bar as usize], "card-mapped");
+        set_bar_here(Some(true));
+        assert!(on(Kind::Bar));
+        set_bar_here(Some(false));
+        assert!(!on(Kind::Bar));
+        set_bar_here(None);
+    }
+
+    /// Eight whole windows fill a heap, and go as they came: the growth asked
+    /// for is a heap exactly when none has the room in one piece.
+    #[test]
+    fn whole_windows_fill_a_heap_and_the_growth_is_what_the_next_takes() {
+        assert_eq!(HEAP % MOST, 0, "no bytes left over");
+        let mut heaps: Heaps<u32> = Heaps::new();
+        assert!(!heaps.has(LINE, u64::MAX), "no heap yet");
+        heaps.add(1, 0);
+        let pieces: Vec<_> = (0..HEAP / MOST)
+            .map(|_| {
+                assert!(heaps.has(MOST, 0));
+                heaps.take(MOST, 0).expect("room")
+            })
+            .collect();
+        assert!(!heaps.has(LINE, 0));
+        // A buffer that went is room only once the card is done with it.
+        heaps.gone(pieces[2].block, pieces[2].offset, MOST, 10, 0);
+        assert!(!heaps.has(MOST, 9) && heaps.has(MOST, 10));
+        assert!(!heaps.has(MOST + LINE, 10), "in one piece");
+        // Its neighbour joins it.
+        heaps.gone(pieces[3].block, pieces[3].offset, MOST, 11, 0);
+        assert!(heaps.has(2 * MOST, 11) && !heaps.has(2 * MOST + LINE, 11));
+        let t = heaps.totals();
+        assert_eq!((t.heaps, t.buffers, t.live, t.free, t.waiting), (1, 6, 6 * MOST, 2 * MOST, 0));
+        // Asking takes nothing.
+        assert_eq!(heaps.take(2 * MOST, 11).map(|p| (p.offset, p.stale)), Some((2 * MOST, true)));
+    }
+
+    /// Off, nothing is placed and nothing is made, as before there was the
+    /// kind.
+    #[test]
+    fn off_no_buffer_is_placed() {
+        let Some(host) = device() else { return };
+        set_bar_here(Some(false));
+        // SAFETY: a buffer's description.
+        assert!(unsafe { buffer(&host.device, Kind::Bar, &desc(MB)) }.is_none());
+        set_bar_here(Some(true));
+        // SAFETY: as above.
+        assert!(unsafe { buffer(&host.device, Kind::Bar, &desc(MOST + 1)) }.is_none(), "larger ones are committed");
+        set_bar_here(None);
+    }
+
+    /// Real buffers in card memory the CPU maps: placed, mapped, zeros, used
+    /// again stale once the ticket has landed, joined, and the empty heaps let
+    /// go.
+    #[test]
+    fn card_mapped_buffers_are_placed_used_again_and_let_go() {
+        static HEAPS: Mutex<Heaps<ID3D12Heap>> = Mutex::new(Heaps::new());
+        static LANDED: AtomicU64 = AtomicU64::new(0);
+        let Some(host) = device() else { return };
+        let totals = || HEAPS.lock().unwrap_or_else(|e| e.into_inner()).totals();
+        let make = |size: u64| {
+            // SAFETY: a buffer's description.
+            unsafe { place(&host.device, &HEAPS, Kind::Bar, &desc(size), || LANDED.load(Ordering::SeqCst), || 5) }.expect("placed")
+        };
+        let map = |b: &ID3D12Resource| {
+            let mut data = std::ptr::null_mut();
+            // SAFETY: a CPU-visible buffer, mapped while it lives.
+            unsafe { b.Map(0, None, Some(&mut data)).expect("mapped") };
+            data.cast::<u8>()
+        };
+        // SAFETY: live buffers.
+        let address = |b: &ID3D12Resource| unsafe { b.GetGPUVirtualAddress() };
+        let (a, b) = (make(MOST), make(MOST));
+        assert!(!a.stale && !b.stale);
+        assert_eq!(address(&b.resource) - address(&a.resource), MOST);
+        let mut properties = D3D12_HEAP_PROPERTIES::default();
+        // SAFETY: a live buffer and our structure.
+        unsafe { a.resource.GetHeapProperties(Some(&mut properties), None).expect("a heap's") };
+        assert_eq!(properties.Type, D3D12_HEAP_TYPE_GPU_UPLOAD);
+        let data = map(&a.resource);
+        // SAFETY: the mapping.
+        unsafe {
+            assert!((0..1024).all(|k| data.add(k * 4096).read_volatile() == 0), "a new heap's zeros");
+            std::ptr::write_bytes(data, 0xa5, MOST as usize);
+        }
+        let at = address(&a.resource);
+        drop(a);
+        assert_eq!((totals().buffers, totals().waiting), (1, MOST));
+        // The card has not got there.
+        let c = make(MOST);
+        assert_ne!(address(&c.resource), at);
+        LANDED.store(5, Ordering::SeqCst);
+        let d = make(MOST);
+        assert_eq!((address(&d.resource), d.stale), (at, true));
+        let data = map(&d.resource);
+        // SAFETY: the mapping.
+        unsafe { assert_eq!(data.add(12_345).read_volatile(), 0xa5, "the old bytes: the caller zeroes them") };
+        // Filled to a second heap, and all let go.
+        let more: Vec<Placed> = (0..8).map(|_| make(MOST)).collect();
+        let t = totals();
+        assert_eq!((t.heaps, t.capacity, t.buffers, t.live, t.free), (2, 2 * HEAP, 11, 11 * MOST, 5 * MOST));
+        drop((b, c, d, more));
+        let mut heaps = HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+        heaps.settle(5);
+        assert!(heaps.blocks.iter().flatten().all(|b| b.free == Free::all()), "joined whole");
+        let gone = heaps.trim(crate::host::now_ms() + REST_MS, 5);
+        assert_eq!((gone.len(), heaps.totals().heaps), (1, 1), "all but the spare");
+        let spare = heaps.trim_idle(5);
+        let t = heaps.totals();
+        assert_eq!((spare.len(), t.heaps, t.capacity, t.buffers, t.live, t.free, t.waiting), (1, 0, 0, 0, 0, 0, 0));
+        drop(heaps);
+        drop((gone, spare));
+        // SAFETY: a plain query.
+        assert!(unsafe { host.device.GetDeviceRemovedReason() }.is_ok());
+    }
+}

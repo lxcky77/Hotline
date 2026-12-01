@@ -259,7 +259,7 @@ pub(crate) struct Shadow {
     /// Of a copy with two sides: only the dwords the title changed go up,
     /// as with [`send_changed`] ([`by_address`]).
     changes_only: std::sync::atomic::AtomicBool,
-    /// A window in card memory the CPU maps ([`window_mapped_for`]).
+    /// A window in card memory the CPU maps ([`bar_windows`]).
     mapped: bool,
     /// Whether [`AHEAD`] holds ranges of this copy ([`Shadow::card_ahead`]):
     /// set and cleared under its lock, looked at before it is taken.
@@ -620,7 +620,7 @@ pub(crate) static CARD_STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 pub(crate) fn live_span_bytes() -> u64 {
     CARD_BYTES[0].load(Ordering::Relaxed)
         + WINDOW_CARD_BYTES.load(Ordering::Relaxed)
-        + WINDOW_MAPPED_BYTES.load(Ordering::Relaxed)
+        + bar_windows::live_bytes()
 }
 
 /// (windows alive, their bytes), each window once, for the allocation-failure
@@ -652,7 +652,7 @@ pub(crate) fn card_stats() -> [u64; 10] {
     };
     out[8] = CARD_BYTES[0].load(Ordering::Relaxed)
         + WINDOW_CARD_BYTES.load(Ordering::Relaxed)
-        + WINDOW_MAPPED_BYTES.load(Ordering::Relaxed);
+        + bar_windows::live_bytes();
     out[9] = CARD_BYTES[1].load(Ordering::Relaxed);
     out
 }
@@ -918,50 +918,8 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
     Some(buffer)
 }
 
-/// The most bytes of windows outside buffers that lie in the card's memory
-/// and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; 0, the
-/// default, none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no
-/// copy to send and no list of changes, unlike [`window_card_most`]. The CPU
-/// only writes them, as no shader is declared to write a window; if one were,
-/// its snapshot and compare would read through the bus, right but slow. In a
-/// captured frame the lists take 26 ms of the card instead of 29, the frame 32
-/// instead of 36; filling them costs the CPU what it did.
-///
-/// Windows go there while a fifth of the card's budget is free, as with
-/// [`window_room_for`], which this comes before.
-fn window_mapped_most() -> u64 {
-    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| {
-        std::env::var("VICTORY_WINDOWS_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 20
-    })
-}
-
-/// Bytes alive of windows in card memory the CPU maps.
-static WINDOW_MAPPED_BYTES: AtomicU64 = AtomicU64::new(0);
-
-/// A buffer for a window of `size` bytes in card memory the CPU maps, if it is
-/// to be there ([`window_mapped_most`]).
-fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
-    let most = window_mapped_most();
-    if most == 0 {
-        return None;
-    }
-    let host = host()?;
-    if let Some([budget, used, ..]) = host.video_memory()
-        && used + size > budget / 10 * 8
-    {
-        return None;
-    }
-    if WINDOW_MAPPED_BYTES.fetch_add(size, Ordering::Relaxed) + size > most {
-        WINDOW_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
-        return None;
-    }
-    let made = host.mapped_card_buffer(size, true);
-    if made.is_none() {
-        WINDOW_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
-    }
-    made
-}
+// Windows in card memory the CPU maps (`VICTORY_WINDOWS_BAR_MB`).
+pub(crate) mod bar_windows;
 
 /// Whether windows outside buffers have two sides too, so that submissions
 /// in the air read the bytes they were prepared with (`VICTORY_WINDOWS_OWN=1`;
@@ -3967,7 +3925,7 @@ impl Drop for Shadow {
         }
         let window = self.window;
         if self.mapped {
-            WINDOW_MAPPED_BYTES.fetch_sub(self.len, Ordering::Relaxed);
+            bar_windows::gone(self.len);
         }
         if let Some(card) = &mut self.card {
             if window {
@@ -4667,10 +4625,14 @@ pub(crate) fn let_go_idle() {
             .iter()
             .filter_map(|(key, s)| {
                 let used = s.used.load(Ordering::Relaxed);
-                let old = crate::host::long_ago(used, idle_ms, IDLE_FRAMES);
+                let demoted = bar_windows::demoted(s);
+                let old = demoted || crate::host::long_ago(used, idle_ms, IDLE_FRAMES);
                 let take = Arc::strong_count(s) == 1
                     && crate::host::references(&s.buffer) == 1
                     && (old || (shedding && !shed_keeps(s) && crate::host::long_ago(used, shed_ms, shed_frames)));
+                if take && demoted {
+                    bar_windows::note_demoted();
+                }
                 take.then_some((*key, used, s.len, old))
             })
             .collect();
@@ -4696,12 +4658,13 @@ pub(crate) fn let_go_idle() {
         // [`BUDGET_IDLE_MS`]; not what shaders write ([`shed_keeps`]).
         let mut over = 0;
         if let Some(most) = crate::perf::window_budget_bytes() {
-            let total: u64 = map.values().map(|s| s.len).sum();
+            let total: u64 = map.values().filter(|s| !s.mapped).map(|s| s.len).sum();
             if total > most {
                 let candidates: Vec<((u64, u64), u64, u64)> = map
                     .iter()
                     .filter(|(_, s)| {
-                        Arc::strong_count(s) == 1
+                        !s.mapped
+                            && Arc::strong_count(s) == 1
                             && crate::host::references(&s.buffer) == 1
                             && !shed_keeps(s)
                             && crate::host::long_ago(s.used.load(Ordering::Relaxed), BUDGET_IDLE_MS, IDLE_FRAMES)
@@ -4785,6 +4748,7 @@ pub(crate) fn audit_windows(mut each: impl FnMut(crate::winaudit::Seen)) {
                 || crate::host::references(&s.buffer) > 1,
             written: s.written(),
             two_sided: s.card.is_some(),
+            mapped: s.mapped,
             asked: high.min(s.start + s.len).saturating_sub(low.max(s.start)),
         });
     }
@@ -5006,6 +4970,9 @@ impl Shadow {
         }
         self.written.store(true, Ordering::Relaxed);
         let len = len.min(self.left(address));
+        if self.mapped {
+            bar_windows::declared(self, address, len);
+        }
         // `unified_back` (`crate::memclass`): the memory class of each piece
         // decides; while it is on it owns the decision (`wc_no_back` is not
         // looked at).
@@ -5155,7 +5122,7 @@ impl Shadow {
             // title changed (`Shadow::take_now`); at 0 a page the title
             // wrote goes up whole, as upstream (a reset to a value the copy
             // held before is sent).
-            self.ub_left.store(true, Ordering::Relaxed);
+            self.ub_left.store(true, Ordering::Release);
         }
         Some(out)
     }
@@ -5206,6 +5173,9 @@ impl Shadow {
     pub(crate) fn writing(&self, address: usize, len: usize) {
         if self.place.is_some() {
             return;
+        }
+        if self.mapped {
+            bar_windows::shader_write(self, address, len);
         }
         let range = (address, address + len);
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -6452,7 +6422,7 @@ impl Shadow {
     /// title's that arrived between the refresh and the look.
     fn refresh_check(&self, from: usize, to: usize) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_CHECK").is_some_and(|v| v == "1")) {
+        if !*ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_CHECK").is_some_and(|v| v == "1")) || bar_windows::no_refresh_check(self) {
             return;
         }
         const SAMPLE: usize = 256;
@@ -6625,7 +6595,8 @@ impl Shadow {
                     // nothing else reads or writes there: no shader's range
                     // holds it, and the parts of a refresh lie apart.
                     let held = unsafe { std::slice::from_raw_parts_mut(self.data.add(at - start), next - at) };
-                    if title == held {
+                    // (Not read through the bus to be left alone.)
+                    if !self.mapped && title == held {
                         ECHO[0].fetch_add((next - at) as u64, Ordering::Relaxed);
                     } else {
                         ECHO[1].fetch_add((next - at) as u64, Ordering::Relaxed);
@@ -9171,7 +9142,7 @@ pub(crate) fn let_go_for_room_after(held: Option<&mut BTreeMap<(u64, u64), Arc<S
 /// (a submission not yet copied back, or one on the card that shaders were
 /// declared to write: its bytes there may be newer than the title's).
 fn shed_keeps(s: &Shadow) -> bool {
-    s.has_pending.load(Ordering::Acquire) || (s.card.is_some() && s.written())
+    s.has_pending.load(Ordering::Acquire) || s.ub_left.load(Ordering::Acquire) || (s.card.is_some() && s.written())
 }
 
 /// Short of RAM (`VICTORY_LOW_RAM`): windows not asked for in the last
@@ -9207,7 +9178,8 @@ fn let_go_idle_windows(
         let idle: Vec<((u64, u64), u64, u64, bool)> = map
             .iter()
             .filter(|(_, s)| {
-                Arc::strong_count(s) == 1
+                !s.mapped
+                    && Arc::strong_count(s) == 1
                     && crate::host::long_ago(s.used.load(Ordering::Relaxed), 0, frames)
                     && crate::host::references(&s.buffer) == 1
                     && !(shed && shed_keeps(s))
@@ -9228,8 +9200,9 @@ fn let_go_idle_windows(
         },
     };
     WINDOWS_LET_GO.fetch_add(gone.len() as u64, Ordering::Relaxed);
-    let bytes: u64 = gone.iter().map(|s| s.len).sum();
-    crate::shared::freed(gone.len() as u64, bytes);
+    // (One in the card's memory gives none of the PC's back.)
+    let (n, bytes) = gone.iter().filter(|s| !s.mapped).fold((0, 0), |(n, bytes), s| (n + 1, bytes + s.len));
+    crate::shared::freed(n, bytes);
     for shadow in gone {
         crate::winaudit::window_gone(shadow.start, shadow.len, crate::winaudit::Gone::Room);
         LET_GO[0].fetch_add(1, Ordering::Relaxed);
@@ -9296,40 +9269,32 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         crate::winaudit::window_made(start, len, crate::winaudit::Made::Placed);
         return Some(shadow);
     }
-    // One buffer in the card's memory, filled by the CPU through the bus.
-    if let Some((buffer, data)) = window_mapped_for(len) {
-        crate::winaudit::window_made(start, len, crate::winaudit::Made::Mapped);
-        crate::host::name(&buffer, || format!("title memory {start:#x}+{len:#x} mapped on the card"));
-        // SAFETY: a live buffer.
-        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-        let mut shadow = Shadow::new(buffer, data, gpu, start, len);
-        shadow.window = true;
-        shadow.mapped = true;
-        let shadow = Arc::new(shadow);
-        note(&shadow);
-        map.insert((start, len), shadow.clone());
-        return Some(shadow);
-    }
+    // One buffer in the card's memory, filled by the CPU through the bus, if
+    // it is to be there: only looked at here, made with the table free.
+    let bar = bar_windows::wanted(start, len);
     // Room in the PC's shared memory first: what nothing holds is let go
     // (`map` is locked here, so the sweep takes it as it is).
     let h = host()?;
-    // Short of RAM (`VICTORY_LOW_RAM`): idle windows go first, the least
-    // lately used first and none used in the last frames; past the windows'
-    // cap a new one is made all the same (counted): a window refused was a
-    // draw skipped.
-    if crate::residency::shedding() {
-        if crate::residency::shed_due() {
-            shed_for_ram(Some(&mut *map));
+    if !bar {
+        // Short of RAM (`VICTORY_LOW_RAM`): idle windows go first, the least
+        // lately used first and none used in the last frames; past the windows'
+        // cap a new one is made all the same (counted): a window refused was a
+        // draw skipped.
+        if crate::residency::shedding() {
+            if crate::residency::shed_due() {
+                shed_for_ram(Some(&mut *map));
+            }
+            crate::residency::note_new_window(map.len() as u64 * WINDOW);
         }
-        crate::residency::note_new_window(map.len() as u64 * WINDOW);
+        h.ensure_shared_room(len, Some(&mut || let_go_for_room(Some(&mut *map))));
     }
-    h.ensure_shared_room(len, Some(&mut || let_go_for_room(Some(&mut *map))));
     // `entry_burst` 2: the window (and its card side) is made outside the
-    // table's writer, with a ticket for it alone ([`loose_ticketed`]).
-    if crate::host::entry_burst::level() >= 2 {
-        return loose_ticketed(map, (start, len), &note, || new_window(start, len), || loose(address, end, unsized_ask, any));
+    // table's writer, with a ticket for it alone ([`loose_ticketed`]); one in
+    // card memory the CPU maps always is.
+    if bar || crate::host::entry_burst::level() >= 2 {
+        return loose_ticketed(map, (start, len), &note, || new_window(start, len, bar), || loose(address, end, unsized_ask, any));
     }
-    let shadow = new_window(start, len)?;
+    let shadow = new_window(start, len, false)?;
     if shadow.card.is_some() {
         note_carded(&shadow);
     }
@@ -9397,7 +9362,9 @@ fn loose_ticketed(
         note(&there);
         drop(map);
         if let Some(ours) = made {
-            crate::shared::freed(1, ours.len);
+            if !ours.mapped {
+                crate::shared::freed(1, ours.len);
+            }
             drop(ours);
         }
         return Some(there);
@@ -9420,8 +9387,16 @@ thread_local! {
 /// A new window of title memory `[start, start + len)` in the PC's shared
 /// memory, with its card side if it is to have one ([`window_card_for`]);
 /// not yet in the table. `None` (counted as a draw skipped) if no memory.
-fn new_window(start: u64, len: u64) -> Option<Arc<Shadow>> {
+/// With `bar` in card memory the CPU maps if it can be ([`bar_windows`]): the
+/// table is not locked then, and no room was made in the shared memory.
+fn new_window(start: u64, len: u64, bar: bool) -> Option<Arc<Shadow>> {
     let h = host()?;
+    if bar {
+        if let Some(shadow) = bar_windows::window(start, len) {
+            return Some(shadow);
+        }
+        bar_windows::shared_room(h, len);
+    }
     let Some((buffer, data)) = h.shared_buffer(len) else {
         crate::residency::note_draw_skipped(len);
         return None;
@@ -10411,7 +10386,7 @@ mod entry_window_tests {
                     let make = || {
                         made.fetch_add(1, Ordering::SeqCst);
                         std::thread::sleep(Duration::from_millis(100));
-                        new_window(key.0, key.1)
+                        new_window(key.0, key.1, false)
                     };
                     loose_ticketed(map, key, &|_| {}, make, || None).expect("a window")
                 })
@@ -10441,7 +10416,7 @@ mod entry_window_tests {
                     // As a residency wait under low memory.
                     std::thread::sleep(Duration::from_millis(600));
                     slept.store(true, Ordering::SeqCst);
-                    new_window(key.0, key.1)
+                    new_window(key.0, key.1, false)
                 };
                 loose_ticketed(map, key, &|_| {}, make, || None)
             })
@@ -10476,7 +10451,7 @@ mod entry_window_tests {
         assert!(!WINDOW_TICKETS.lock().unwrap().contains_key(&key));
         assert!(LOOSE.read().unwrap().get(&key).is_none());
         let map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
-        let w = loose_ticketed(map, key, &|_| {}, || new_window(key.0, key.1), || None).expect("a window");
+        let w = loose_ticketed(map, key, &|_| {}, || new_window(key.0, key.1, false), || None).expect("a window");
         assert!(LOOSE.read().unwrap().get(&key).is_some_and(|s| Arc::ptr_eq(s, &w)));
         forget(key);
     }
