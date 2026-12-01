@@ -113,6 +113,13 @@ fn client(stream: TcpStream) -> std::io::Result<()> {
     let _ = stream.set_nodelay(true);
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
+    // A client speaks JSON lines, so its first byte is `{`. Anything else (an
+    // HTTP request from a web page: `POST`, `GET`, `Host:`) is closed without
+    // an answer and without reading on, so no command in a body runs.
+    match reader.fill_buf()?.first() {
+        Some(b'{') => {}
+        _ => return Ok(()),
+    }
     loop {
         let mut line = Vec::new();
         let read = reader.by_ref().take(LONGEST_LINE).read_until(b'\n', &mut line)?;
@@ -796,5 +803,24 @@ mod tests {
         let second = json::parse(&second).unwrap();
         assert_eq!(second.get("id"), Some(&n(2)));
         assert_eq!(second.get("ok"), Some(&Value::Bool(false)));
+    }
+
+    /// A non-JSON first byte (such as an HTTP request from a browser) is closed
+    /// immediately without answering or executing anything in its body.
+    #[test]
+    fn http_request_is_dropped_without_answer() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _ = client(stream);
+        });
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .write_all(b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"id\":1,\"cmd\":\"hello\"}\n")
+            .unwrap();
+        let mut out = String::new();
+        let _ = stream.read_to_string(&mut out);
+        assert!(out.is_empty(), "expected closed empty response, got: {out:?}");
     }
 }

@@ -20,7 +20,8 @@ set "RUN=%W%\bvh-runs\%TS%-hotline-%CONSOLE%-play"
 mkdir "%RUN%"
 rem --- rig (menu, control port, run folder, paths, log) ---
 set "VICTORY_MOD_MENU=1"
-set "VICTORY_CONTROL=1"
+rem local script control port is OFF by default; add VICTORY_CONTROL=1 in my-settings.txt to enable
+set "VICTORY_CONTROL=0"
 set "VICTORY_CONTROL_PORT=47800"
 set "VICTORY_RUN_DIR=%RUN%"
 set "VICTORY_MOD_SETTINGS=%W%\play-hotline\mod-menu-settings.txt"
