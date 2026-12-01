@@ -366,6 +366,18 @@ impl Plan {
     /// `attr_load`). Used by `Lower::new` so lifted software BVH loops don't
     /// poison wave64/LDS/barrier detection.
     pub(super) fn is_eliminated(&self, b: usize, i: usize) -> bool {
+        for q in &self.query_list {
+            if let Some(Callback {
+                kind: CallbackKind::Inline { block, start, end },
+                ..
+            }) = &q.callback
+                && b == *block
+                && i >= *start
+                && i < *end
+            {
+                return false;
+            }
+        }
         if self.dead_sites.contains_key(&(b, i)) || self.attr_loads.contains_key(&(b, i)) {
             return true;
         }
@@ -680,10 +692,12 @@ fn const_u32(op: &Operand) -> Option<u32> {
 /// Reads the SSA `Value` corresponding to source operand `op` of `inst` (word `word`).
 fn read_op_word(inst: &Inst, op: &Operand, word: u8) -> Option<Value> {
     match *op {
-        Operand::Scalar { code, .. } if code != crate::gfx10::NULL => {
-            inst.read(Reg::S(code + word))
+        Operand::Scalar { code, dwords } if code != crate::gfx10::NULL && word < dwords => {
+            inst.read(Reg::S(code.checked_add(word)?))
         }
-        Operand::Vector { reg, .. } => inst.read(Reg::V(reg + word)),
+        Operand::Vector { reg, dwords } if word < dwords => {
+            inst.read(Reg::V(reg.checked_add(word)?))
+        }
         _ => None,
     }
 }
@@ -4054,7 +4068,7 @@ fn is_explicit_read(inst: &Inst, reg: Reg) -> bool {
     let op_reads = |op: &Operand| match (*op, reg) {
         (Operand::Vector { reg: r, dwords }, Reg::V(q)) => q >= r && q - r < dwords,
         (Operand::Scalar { code: c, dwords }, Reg::S(q)) if c != crate::gfx10::NULL => {
-            q >= c && q < c + dwords
+            q >= c && q - c < dwords
         }
         _ => false,
     };
@@ -4125,7 +4139,7 @@ fn is_lane_mask_only_read(
     if matches!(name, "v_cndmask_b32" | "v_add_co_ci_u32" | "v_sub_co_ci_u32" | "v_subrev_co_ci_u32")
         && let Fields::Valu(v) = &inst.fields
         && let Some(op) = v.src.get(2)
-        && matches!((*op, reg), (Operand::Scalar { code, dwords }, Reg::S(q)) if q >= code && q < code + dwords)
+        && matches!((*op, reg), (Operand::Scalar { code, dwords }, Reg::S(q)) if q >= code && q - code < dwords)
     {
         return true;
     }
@@ -7539,9 +7553,35 @@ impl<'a> Lower<'a> {
                     .rq_handles
                     .get(&qidx)
                     .ok_or("RayQuery handle not yet allocated for attribute load")?;
-                let words = self.emit_rq_attr_words(rq, al.candidate, al.kind);
-                for (comp, w) in words.into_iter().enumerate() {
-                    self.write(inst, Reg::V(reg + comp as u8), w, guard);
+                if !al.candidate
+                    && let Some(g) = guard
+                {
+                    // Guard `Committed*()` getters so inactive lanes never query
+                    // a `RayQuery` handle that was not traced on that lane.
+                    let zero = self.s.m.i32(0);
+                    let pre_blk = self.cur;
+                    let load_blk = self.s.m.new_block();
+                    let join_blk = self.s.m.new_block();
+                    self.s.m.terminate(pre_blk, Term::CondBr(g, load_blk, join_blk));
+                    self.cur = load_blk;
+                    let words = self.emit_rq_attr_words(rq, false, al.kind);
+                    let end_blk = self.cur;
+                    self.s.m.terminate(end_blk, Term::Br(join_blk));
+                    self.cur = join_blk;
+                    let mut phis = Vec::with_capacity(words.len());
+                    for w in words {
+                        let phi = self.s.m.phi(join_blk, self.s.t.i32);
+                        self.s.m.set_phi(phi, vec![(zero, pre_blk), (w, end_blk)]);
+                        phis.push(phi);
+                    }
+                    for (comp, phi) in phis.into_iter().enumerate() {
+                        self.write(inst, Reg::V(reg + comp as u8), phi, guard);
+                    }
+                } else {
+                    let words = self.emit_rq_attr_words(rq, al.candidate, al.kind);
+                    for (comp, w) in words.into_iter().enumerate() {
+                        self.write(inst, Reg::V(reg + comp as u8), w, guard);
+                    }
                 }
             }
             AttrSource::Merged(midx) => {

@@ -87,7 +87,7 @@ pub(in crate::emit) fn with_program_occlusion<R>(container: &[u8], f: impl FnOnc
 /// before, its rays miss too.
 pub(in crate::emit) fn occlusion_program(container: &[u8]) -> bool {
     const NAME: &[u8] = b"CS_RaytraceShadows";
-    !shadow_rays_lit() && container.windows(NAME.len()).any(|w| w == NAME)
+    !shadow_rays_lit() && !crate::emit::hw_rt() && container.windows(NAME.len()).any(|w| w == NAME)
 }
 
 /// `VICTORY_SHADOW_RAYS_LIT=1`: shadow rays miss every node as other rays do
@@ -207,14 +207,15 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         if bvh_miss() {
             // Nothing is read and nothing is asked of the directory of title
-            // memory, so a walk ends at its first node ([`bvh_miss`]).
-            let (k4, k6, k7) = (self.s.m.i32(4), self.s.m.i32(6), self.s.m.i32(7));
-            let kind = self.s.m.bin(c, Bin::And, pointer, k7);
+            // memory, so a walk ends at its first node ([`bvh_miss`]). Always
+            // pure miss (never `OCCLUSION`, which would follow synthetic
+            // triangle pointers into unbuilt console BVH memory).
+            let (k4, k6) = (self.s.m.i32(4), self.s.m.i32(6));
             let pair = self.s.m.bin(c, Bin::And, pointer, k6);
             let is_box = self.s.m.cmp(c, pred::EQ, pair, k4);
-            let is_triangle = self.s.m.cmp(c, pred::IULT, kind, k4);
+            let none = self.s.m.i32(bvh::NONE);
             let other = bvh::MISS.map(|f| self.s.m.i32(f.to_bits()));
-            let absent = self.bvh_absent(c, (is_box, is_triangle), ray.extent, other);
+            let absent: [V; 4] = std::array::from_fn(|k| self.s.m.select(c, is_box, none, other[k]));
             for (k, &r) in absent.iter().enumerate() {
                 self.write(inst, Reg::V(dst + k as u8), r, guard);
             }
@@ -332,7 +333,7 @@ impl<'a> Lower<'a> {
         // which answer as occluding geometry so shade does not show a grid of
         // lit white dots while the structure builder is off.
         let none = self.s.m.i32(bvh::NONE);
-        if OCCLUSION.get() {
+        if OCCLUSION.get() && !bvh_miss() {
             let at = self.s.m.f32(OCCLUDER_AT.to_bits());
             let t = self.s.m.bin(nothing, Bin::Mul, extent, at);
             let far = self.s.m.f32(1e38f32.to_bits());
