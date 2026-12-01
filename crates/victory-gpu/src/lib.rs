@@ -44,6 +44,10 @@ mod cores;
 /// apart from the title's, given before any title thread runs.
 #[cfg(windows)]
 pub use cores::own_cpus_at_launch;
+/// A background thread of ours, on itself: the slow cores under a hybrid
+/// `VICTORY_OWN_CPUS`, else nothing.
+#[cfg(windows)]
+pub use cores::keep_background_thread;
 #[cfg(windows)]
 mod oomrec;
 #[cfg(windows)]

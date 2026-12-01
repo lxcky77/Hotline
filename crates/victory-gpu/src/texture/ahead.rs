@@ -205,7 +205,11 @@ fn workers() -> Option<&'static ID3D12CommandQueue> {
             };
             for n in 0..2 {
                 let worker = Worker::new(&host.device, queue.clone()).ok()?;
-                std::thread::Builder::new().name(format!("uploads ahead {n}")).spawn(move || worker.work()).ok()?;
+                let work = move || {
+                    crate::keep_background_thread("uploads ahead");
+                    worker.work()
+                };
+                std::thread::Builder::new().name(format!("uploads ahead {n}")).spawn(work).ok()?;
             }
             Some(Queue(queue))
         })

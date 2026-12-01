@@ -6,7 +6,10 @@
 //! cache records to the last one; GPL-3.0, as this). `VICTORY_OWN_CPUS`
 //! (our processors apart from the title's) is ported by hand from
 //! DoubleGhosty/cool_fox PR #183 (waldyss, after KyleS98/VIctory-Neo
-//! `cores.rs`; GPL-3.0, as this).
+//! `cores.rs`; GPL-3.0, as this). Two kinds of cores (`hybrid`, `ecores`,
+//! `pcores`): [`hybrid`].
+
+mod hybrid;
 
 /// The system's processor sets of group 0: each one's id and its efficiency
 /// class (higher is faster).
@@ -201,7 +204,13 @@ pub(crate) fn keep_many_on_fast_cores(what: &str) {
 
 fn ask(what: &str, from: u32) {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadSelectedCpuSets};
-    if let Some(own) = own_cpus() {
+    // `VICTORY_OWN_CPUS=hybrid`, `ecores`, `pcores`: by the thread's tier,
+    // whatever `VICTORY_FAST_CORES` says.
+    if let Policy::Tiered(tiered) = policy() {
+        tiered.keep(what);
+        return;
+    }
+    if let Policy::Own(own) = policy() {
         // `VICTORY_OWN_CPUS`: every thread of ours that asks keeps to our
         // processors, whatever `VICTORY_FAST_CORES` says (as #183).
         // SAFETY: our own thread and a list of the system's own set ids.
@@ -232,8 +241,18 @@ fn ask(what: &str, from: u32) {
     }
 }
 
+/// For one of our threads whose work no frame waits for, on its own thread:
+/// the slow cores under `VICTORY_OWN_CPUS=hybrid`, `ecores` or `pcores`
+/// (`name`: as [`hybrid`] knows it). Otherwise nothing, as before: these
+/// threads never asked, and follow a split's process default by themselves.
+pub fn keep_background_thread(name: &str) {
+    if let Policy::Tiered(tiered) = policy() {
+        tiered.keep_background(name);
+    }
+}
+
 /// One processor set of group 0, as `VICTORY_OWN_CPUS` sees it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Place {
     /// The set's id (what the system is given).
     id: u32,
@@ -243,6 +262,12 @@ struct Place {
     llc: u8,
     /// That cache's bytes (0: not known).
     l3: u32,
+    /// Its core's class (higher is faster).
+    efficiency_class: u8,
+    /// Its core (one value for all the sets of one).
+    core_index: u8,
+    /// How much the system would rather use it, within its class.
+    scheduling_class: u8,
 }
 
 /// What `VICTORY_OWN_CPUS` comes to.
@@ -255,6 +280,8 @@ enum Own {
     Refused(&'static str),
     /// Our processors, and the title's (the rest).
     Split { ours: Vec<Place>, title: Vec<Place> },
+    /// Our threads by tier, on a processor with two kinds of cores.
+    Tiered(hybrid::Tiered),
 }
 
 /// Which processors `asked` names among `all`, and which that leaves the
@@ -267,24 +294,37 @@ enum Own {
 /// seven cores (14 logical with SMT), so they fall on that die whatever
 /// its cache is; the choice follows processor 0, not the larger cache.
 /// One last-level cache (one die, or a processor with two kinds of cores
-/// on one cache): nothing to split.
+/// on one cache): nothing to split. Two kinds of cores are looked for
+/// first: the low-power island of some has a last-level cache of its own,
+/// and is no second die.
+///
+/// `hybrid`, `ecores`, `pcores`: see [`hybrid`].
 ///
 /// `<first>-<last>` (#183): those logical processors, by number.
 fn own_of(asked: Option<&str>, all: &[Place]) -> Own {
     let Some(asked) = asked.map(str::trim).filter(|a| !a.is_empty()) else {
         return Own::Unset;
     };
+    if let Some(mode) = hybrid::Mode::of(asked) {
+        return match hybrid::hybrid_of(all) {
+            Some(hybrid) => Own::Tiered(hybrid::Tiered { mode, hybrid }),
+            None => Own::Refused("not two kinds of cores, or too few of either (8 fast and 4 slow logical processors)"),
+        };
+    }
     let ours: Vec<Place> = if asked.eq_ignore_ascii_case("auto") {
+        if hybrid::mixed(all) {
+            return Own::Refused("two kinds of cores: not split by last-level cache");
+        }
         let Some(first) = all.iter().find(|p| p.logical == 0) else {
             return Own::Refused("processor 0 is not among the sets");
         };
         all.iter().filter(|p| p.llc != first.llc).copied().collect()
     } else {
         let Some((from, to)) = asked.split_once('-') else {
-            return Own::Refused("not understood: auto, or <first>-<last>");
+            return Own::Refused("not understood: auto, hybrid, ecores, pcores, or <first>-<last>");
         };
         let (Ok(from), Ok(to)) = (from.trim().parse::<u8>(), to.trim().parse::<u8>()) else {
-            return Own::Refused("not understood: auto, or <first>-<last>");
+            return Own::Refused("not understood: auto, hybrid, ecores, pcores, or <first>-<last>");
         };
         all.iter().filter(|p| (from..=to).contains(&p.logical)).copied().collect()
     };
@@ -380,6 +420,10 @@ fn places() -> Vec<Place> {
                 logical: set.LogicalProcessorIndex,
                 llc: set.LastLevelCacheIndex,
                 l3: l3.get(set.LogicalProcessorIndex as usize).copied().unwrap_or(0),
+                efficiency_class: set.EfficiencyClass,
+                core_index: set.CoreIndex,
+                // SAFETY: the one use the system makes of these bytes.
+                scheduling_class: unsafe { set.Anonymous2.SchedulingClass },
             });
         }
         at += info.Size as usize;
@@ -387,50 +431,79 @@ fn places() -> Vec<Place> {
     places
 }
 
-/// The set ids our threads keep to (`VICTORY_OWN_CPUS`, launch only; see
-/// [`own_of`]); `None`: not set (the default: nothing asked, as before), or
-/// refused. Once chosen they are also the process's default, which every
+/// What `VICTORY_OWN_CPUS` (launch only; see [`own_of`]) is for the threads
+/// that ask.
+#[derive(Debug)]
+enum Policy {
+    /// Not set, or refused: as before it was there.
+    Nothing,
+    /// The set ids our threads keep to.
+    Own(Vec<u32>),
+    /// Each thread by its tier.
+    Tiered(hybrid::Tiered),
+}
+
+/// What `VICTORY_OWN_CPUS` comes to. Once a split's ids are chosen they are also the process's default, which every
 /// thread that asks nothing follows: our workers that never ask, the
 /// driver's threads, and the title's threads that set no mask. A title
 /// thread with a mask of its own (the title imports `SetThreadGroupAffinity`)
-/// keeps it: a mask wins over a default it does not overlap.
-fn own_cpus() -> Option<&'static Vec<u32>> {
-    static OWN: std::sync::OnceLock<Option<Vec<u32>>> = std::sync::OnceLock::new();
-    OWN.get_or_init(|| {
+/// keeps it: a mask wins over a default it does not overlap. The modes of
+/// [`hybrid`] give no default (see there).
+fn policy() -> &'static Policy {
+    static POLICY: std::sync::OnceLock<Policy> = std::sync::OnceLock::new();
+    POLICY.get_or_init(|| {
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessDefaultCpuSets};
         let asked = std::env::var("VICTORY_OWN_CPUS").ok();
-        let asked = asked.as_deref().map(str::trim).filter(|a| !a.is_empty())?;
-        let all = places();
-        let (ours, title) = match own_of(Some(asked), &all) {
-            Own::Unset => return None,
-            Own::Refused(why) => {
-                tracing::warn!(asked, of = all.len(), why, "VICTORY_OWN_CPUS: nothing is asked, as before");
-                return None;
-            }
-            Own::Split { ours, title } => (ours, title),
+        let Some(asked) = asked.as_deref().map(str::trim).filter(|a| !a.is_empty()) else {
+            return Policy::Nothing;
         };
-        let ids: Vec<u32> = ours.iter().map(|p| p.id).collect();
-        // SAFETY: our own process and a list of the system's own set ids.
-        let ok = unsafe { SetProcessDefaultCpuSets(GetCurrentProcess(), ids.as_ptr(), ids.len() as u32) } != 0;
-        tracing::info!("{}", split_line(asked, &ours, &title, ok));
-        if std::env::var("VICTORY_TITLE_AFFINITY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("ignore")) {
-            tracing::warn!(
-                "VICTORY_OWN_CPUS with VICTORY_TITLE_AFFINITY=ignore: no title thread keeps a mask, so all of them follow \
-                 the process default onto our processors and the title's are left idle"
-            );
-        }
-        if cache_cores() {
-            tracing::info!("VICTORY_OWN_CPUS is set: VICTORY_CACHE_CORES and VICTORY_FAST_CORES ask nothing");
-        }
-        Some(ids)
+        settle(Some(asked), &places(), |ids| {
+            // SAFETY: our own process and a list of the system's own set ids.
+            unsafe { SetProcessDefaultCpuSets(GetCurrentProcess(), ids.as_ptr(), ids.len() as u32) != 0 }
+        })
     })
-    .as_ref()
+}
+
+/// [`policy`] of `asked` on a processor of `all`, and its launch line;
+/// `set_default` gives the process its default (for a split, nothing else).
+fn settle(asked: Option<&str>, all: &[Place], set_default: impl FnOnce(&[u32]) -> bool) -> Policy {
+    let said = asked.map_or("", str::trim);
+    let (ours, title) = match own_of(asked, all) {
+        Own::Unset => return Policy::Nothing,
+        Own::Refused(why) => {
+            match hybrid::hybrid_of(all) {
+                // (`auto` is the default: nothing to warn of.)
+                Some(hybrid) if said.eq_ignore_ascii_case("auto") => tracing::info!("{}", hybrid::hint(&hybrid)),
+                _ => tracing::warn!(asked = said, of = all.len(), why, "VICTORY_OWN_CPUS: nothing is asked, as before"),
+            }
+            return Policy::Nothing;
+        }
+        Own::Tiered(tiered) => {
+            tracing::info!("{}", hybrid::line(&tiered, all));
+            return Policy::Tiered(tiered);
+        }
+        Own::Split { ours, title } => (ours, title),
+    };
+    let ids: Vec<u32> = ours.iter().map(|p| p.id).collect();
+    let ok = set_default(&ids);
+    tracing::info!("{}", split_line(said, &ours, &title, ok));
+    if std::env::var("VICTORY_TITLE_AFFINITY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("ignore")) {
+        tracing::warn!(
+            "VICTORY_OWN_CPUS with VICTORY_TITLE_AFFINITY=ignore: no title thread keeps a mask, so all of them follow \
+             the process default onto our processors and the title's are left idle"
+        );
+    }
+    if cache_cores() {
+        tracing::info!("VICTORY_OWN_CPUS is set: VICTORY_CACHE_CORES and VICTORY_FAST_CORES ask nothing");
+    }
+    Policy::Own(ids)
 }
 
 /// At launch, before any title thread runs: `VICTORY_OWN_CPUS` is read, and
-/// if set the process default is given and its line said. Unset: nothing.
+/// if set its line is said and a split's process default given. Unset:
+/// nothing.
 pub fn own_cpus_at_launch() {
-    let _ = own_cpus();
+    let _ = policy();
 }
 
 /// The priority `victory-submit` runs at (`queue::behind`).
@@ -604,7 +677,7 @@ mod tests {
         (0..cores * threads)
             .map(|logical| {
                 let die = logical / threads / per_die;
-                Place { id: 256 + u32::from(logical), logical, llc: die * per_die * threads, l3: mib[die as usize] * MB }
+                Place { id: 256 + u32::from(logical), logical, llc: die * per_die * threads, l3: mib[die as usize] * MB, core_index: logical / threads * threads, ..Place::default() }
             })
             .collect()
     }
@@ -686,14 +759,14 @@ mod tests {
         assert_eq!(own_of(Some("40-50"), &x3d), Own::Refused("names no processor"));
         assert_eq!(own_of(Some("9-3"), &x3d), Own::Refused("names no processor"));
         for word in ["1", "x", "on", "16-", "-3", "a-b", "0-300"] {
-            assert_eq!(own_of(Some(word), &x3d), Own::Refused("not understood: auto, or <first>-<last>"), "{word}");
+            assert_eq!(own_of(Some(word), &x3d), Own::Refused("not understood: auto, hybrid, ecores, pcores, or <first>-<last>"), "{word}");
         }
         assert_eq!(own_of(Some("auto"), &[]), Own::Refused("processor 0 is not among the sets"));
     }
 
     #[test]
     fn processor_numbers_are_said_in_runs() {
-        let place = |logical| Place { id: 0, logical, llc: 0, l3: 0 };
+        let place = |logical| Place { logical, ..Place::default() };
         assert_eq!(runs(&[]), "");
         assert_eq!(runs(&[place(3)]), "3");
         assert_eq!(runs(&[16, 17, 18, 0, 2, 3, 3].map(place)), "0, 2-3, 16-18");

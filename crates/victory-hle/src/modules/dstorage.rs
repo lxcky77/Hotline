@@ -750,11 +750,16 @@ fn scheduler() -> Option<&'static Scheduler> {
         // frame threads. `VICTORY_DSTORAGE_BOOST_MS` ([`boost_ms`]) lifts them
         // again while requests wait, and works only from this base.
         let below = std::env::var("VICTORY_DSTORAGE_PRIORITY").is_ok_and(|v| v.trim() == "below");
+        let rt_count = if below { rt_workers() } else { 0 };
         let started = (0..workers)
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
                     .spawn(move || {
+                        // Only move plain workers to E-cores when real-time queues have dedicated workers.
+                        if rt_count > 0 {
+                            victory_gpu::keep_background_thread("dstorage");
+                        }
                         let mut priority = 0;
                         if below {
                             use windows_sys::Win32::System::Threading::{
@@ -771,8 +776,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             .count();
         // `VICTORY_DSTORAGE_RT_WORKERS`: workers of the real-time queues'
         // own, at normal priority from the start, beside the others.
-        let reserved = if below { rt_workers() } else { 0 };
-        let reserved = (0..reserved)
+        let reserved = (0..rt_count)
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage real-time {i}"))
