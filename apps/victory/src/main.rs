@@ -11,6 +11,8 @@ mod discord;
 mod inspect;
 #[cfg(windows)]
 mod renderer_temporal;
+#[cfg(windows)]
+mod renderer_upscaler;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
 mod run;

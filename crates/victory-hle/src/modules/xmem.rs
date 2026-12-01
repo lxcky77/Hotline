@@ -112,6 +112,8 @@ const MEM_WRITE_WATCH: u32 = 0x20_0000;
 /// panels and faces (#218). Kept here: this crate does not depend on the shader crate.
 const TITLE_TOP_BITS: u32 = 37;
 
+victory_core::launch_var!("VICTORY_TITLE_SPARE_MB", "8192", "MiB of address space kept for the title from the start, given back when a reservation is refused (0: none)");
+
 /// Address space kept free for the title in [4 GiB, 2^37) from the start
 /// (`VICTORY_TITLE_SPARE_MB`, 8,192 by default, 0: none). On some PCs (e.g.
 /// with Streamline/DLSS loaded) the window is fragmented by the time the title
@@ -196,6 +198,8 @@ fn largest_free_gap(lowest: usize, highest: usize) -> (usize, usize) {
     }
     (best, runs)
 }
+
+victory_core::launch_var!("VICTORY_XMEM_OWN_SEARCH", "1", "The title's reservations in its window are placed by a first-fit walk of it (0: the system's search)");
 
 /// Whether the title's reservations in its window are placed at an address
 /// our own walk of the window found ([`reserve_first_fit`]), not by the
@@ -286,6 +290,8 @@ fn reserve_first_fit(
     }
     None
 }
+
+victory_core::launch_var!("VICTORY_TEST_REFUSE_MB", "", "For tests: the title's first reservation of this many MiB at an address of our choice is refused");
 
 /// For tests: `VICTORY_TEST_REFUSE_MB=<n>` acts as if Windows refused the
 /// title's first reservation of `n` MiB (rounded down) at an address of our

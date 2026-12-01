@@ -14,6 +14,15 @@
   settings hook and preset framework, measured A/B methodology, F8 mod menu,
   pipeline cold-start work, tile-list handling, and curated ports from the
   broader VIctory community below.
+- **Upstream GPL-3.0 ports in Hotline**:
+  - **[DexNom/VIctory](https://github.com/DexNom/VIctory)** (ported via
+    **[trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**):
+    Series X renderer-7 upscaler patch (`prepare_upscaler`); with **James**
+    (`3cde852d`): the size and console guard on it (`upscaler_mode`).
+  - **[trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA)**
+    contributors: XMem 8 GiB title-spare (`f72cec77`), first-fit window walk
+    (`0ee9f6cf`; **sansj24k**, `victorious-gh` #3765), and title 30s watchdog
+    fix (`aee4c45a`; **icdmkg2**, #1428).
 
 ## Mangrove & Upstream
 

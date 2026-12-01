@@ -39,6 +39,81 @@ fn check_cpu_features() -> Result<()> {
 
 victory_core::launch_var!("VICTORY_RENDERER_TEMPORAL", "0", "The renderer's temporal path, with a patched image of its own (1)");
 
+/// The scene scale to patch the title's FidelityFX path in at
+/// (`renderer_upscaler::prepare_upscaler`), if at all, and what to say of a
+/// change to what was asked.
+///
+/// `wanted`: something needs that path (DLSS or frame generation). With DLSS
+/// taking the upscalings (`dlss_available`) any scale up to the title's own
+/// 2/3 goes. Without it the title's own FidelityFX upscales, and its shipping
+/// FSR4 carries the Series S tables only (1280x720 or 1920x1080 in, 1920x1080
+/// out): at another size its context is not made and the title, which does
+/// not look, divides by zero at its first upscaling (0xc0000094). So without
+/// DLSS the path is left out on Series X, and on Series S the scene is at
+/// 1280x720. DLAA's full-size scene has no room in the title's memory (its
+/// allocator stops it while loading, 0x80000003), so it is quality.
+/// (James's 3cde852d; DLAA as in VIctory-NVIDIA #663.)
+#[cfg(windows)]
+fn upscaler_mode(
+    wanted: bool,
+    dlss_available: bool,
+    series_s: bool,
+    asked: victory_hle::streamline::Mode,
+) -> (Option<victory_hle::streamline::Mode>, Option<&'static str>) {
+    use victory_hle::streamline::Mode;
+    match (wanted, dlss_available, series_s) {
+        (false, _, _) => (None, None),
+        (true, true, _) if asked == Mode::Dlaa => (
+            Some(Mode::Quality),
+            Some("dlaa needs a scene the size of the output, which the title has no room for: quality instead"),
+        ),
+        (true, true, _) => (Some(asked), None),
+        (true, false, false) => (
+            None,
+            Some(
+                "the title's FidelityFX path is left out: without DLSS the title's own FidelityFX upscales, which takes the Series S sizes only (1920x1080 out), and on Series X the title stops at its first upscaling; frame generation needs VICTORY_DLSS=1 there",
+            ),
+        ),
+        (true, false, true) if asked == Mode::Quality => (Some(asked), None),
+        (true, false, true) if asked == Mode::Dlaa => (
+            Some(Mode::Quality),
+            Some("scene at 1280x720 (quality): without DLSS the title's own FidelityFX upscales, and the title has room for no larger scene"),
+        ),
+        (true, false, true) => (
+            Some(Mode::Quality),
+            Some("scene at 1280x720 (quality): without DLSS the title's own FidelityFX upscales, which takes 1280x720 in only here (1920x1080 does not fit in memory)"),
+        ),
+    }
+}
+
+/// The mode Streamline is started with (it keeps and logs it): `asked` as far
+/// as [`upscaler_mode`] is sure to change it before Streamline has said what
+/// is available. DLAA with DLSS asked is quality whether DLSS is there or not,
+/// and so is any mode on Series S with frame generation alone. (DLSS asked but
+/// not available on Series S is known only afterwards: no DLSS runs then.)
+#[cfg(windows)]
+fn launch_mode(dlss_asked: bool, series_s: bool, asked: victory_hle::streamline::Mode) -> victory_hle::streamline::Mode {
+    use victory_hle::streamline::Mode;
+    match (dlss_asked, series_s) {
+        (true, _) if asked == Mode::Dlaa => Mode::Quality,
+        (false, true) => Mode::Quality,
+        _ => asked,
+    }
+}
+
+/// The end of the `upscaling` line: the scene's scale if the FidelityFX path
+/// was patched in (`patched`), else what that leaves DLSS and frame
+/// generation (`available`: either is) with.
+#[cfg(windows)]
+fn scene_status(available: bool, series_s: bool, patched: Option<victory_hle::streamline::Mode>) -> String {
+    match patched {
+        Some(m) => format!(", scene at the {} scale ({})", m.name(), m.scale()),
+        None if !available => String::new(),
+        None if series_s => ", renderer not patched: the title's own FidelityFX path and scale".into(),
+        None => ", but idle: renderer 7 not patched in, the title's own temporal pass (renderer 6) gives them no upscalings".into(),
+    }
+}
+
 #[cfg(windows)]
 pub fn run(
     exe: &Path,
@@ -65,25 +140,19 @@ pub fn run(
     // DLSS and frame generation (`VICTORY_DLSS`, `VICTORY_FRAMEGEN`): Streamline
     // is loaded before anything of the title or the host GPU, and fails soft;
     // only if it offers one of them does the title render through its
-    // FidelityFX path, which DLSS takes over (Series S takes it by itself).
-    let asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+    // FidelityFX path, which DLSS takes over (`renderer_upscaler`; Series S
+    // takes it by itself).
+    let mut asked = victory_hle::streamline::Asked::from_env().map_err(anyhow::Error::msg)?;
+    let series_s = matches!(console, Console::SeriesS);
+    let asked_mode = asked.mode;
+    asked.mode = launch_mode(asked.dlss, series_s, asked_mode);
     let available = victory_hle::streamline::init(&asked);
-    let upscaler = (available.dlss || available.framegen).then_some(asked.mode);
-    if asked.any() {
-        println!(
-            "upscaling      DLSS {}, frame generation {}{}",
-            if available.dlss { "on" } else if asked.dlss { "asked, not available" } else { "off" },
-            match (available.framegen, asked.framegen_ask) {
-                (true, victory_hle::streamline::plan::FramegenAsk::Default) => "ready, off by default (F8 Graphics > Frame generation, VICTORY_FRAMEGEN=1 or the launcher argument fg)",
-                (true, _) => "on",
-                (false, victory_hle::streamline::plan::FramegenAsk::Default) => "off (not available here: see the log)",
-                (false, victory_hle::streamline::plan::FramegenAsk::ForcedOff) => "off (VICTORY_FRAMEGEN=0)",
-                (false, _) if asked.framegen => "asked, not available",
-                (false, _) => "off",
-            },
-            upscaler.map(|m| format!(", scene at the {} scale ({})", m.name(), m.scale())).unwrap_or_default()
-        );
-    }
+    let (upscaler, changed) = upscaler_mode(
+        available.dlss || available.framegen,
+        available.dlss,
+        series_s,
+        asked_mode,
+    );
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let mut prepared = victory_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
@@ -101,7 +170,23 @@ pub fn run(
     // Not with DLSS or frame generation, which take that path over. The
     // patched image has a cache directory of its own; unset: as before.
     let temporal = std::env::var("VICTORY_RENDERER_TEMPORAL").as_deref() == Ok("1");
-    let images = if temporal && upscaler.is_none() {
+    let mut patched = None;
+    let images = if let Some(mode) = upscaler {
+        if temporal {
+            println!("display        VICTORY_RENDERER_TEMPORAL=1 ignored: DLSS or frame generation takes the FidelityFX path");
+        }
+        match crate::renderer_upscaler::prepare_upscaler(&mut prepared, mode) {
+            Ok(()) => {
+                patched = Some(mode);
+                println!("display        the title's output, scene at {} of it through its FidelityFX path (renderer 7, {})", mode.scale(), mode.name());
+                cfg.cache_subdir(&format!("images/upscaler-{}", mode.name()))?
+            }
+            Err(e) => {
+                println!("display        the title's FidelityFX path was not patched in: {e:#}");
+                cfg.cache_subdir("images")?
+            }
+        }
+    } else if temporal {
         match crate::renderer_temporal::prepare_temporal(&mut prepared) {
             Ok(()) => {
                 println!("display        the title's own temporal pass (renderer 6), not its FidelityFX path (VICTORY_RENDERER_TEMPORAL=1)");
@@ -113,11 +198,30 @@ pub fn run(
             }
         }
     } else {
-        if temporal {
-            println!("display        VICTORY_RENDERER_TEMPORAL=1 ignored: DLSS or frame generation takes the FidelityFX path");
-        }
         cfg.cache_subdir("images")?
     };
+    // Said only now: DLSS and frame generation get upscalings only through
+    // renderer 7, so what they do hangs on whether the patch took.
+    if asked.any() {
+        use victory_hle::streamline::plan::FramegenAsk;
+        println!(
+            "upscaling      DLSS {}, frame generation {}{}",
+            if available.dlss { "on" } else if asked.dlss { "asked, not available" } else { "off" },
+            match (available.framegen, asked.framegen_ask) {
+                (true, FramegenAsk::Default) => "ready, off by default (F8 Graphics > Frame generation, VICTORY_FRAMEGEN=1 or the launcher argument fg)",
+                (true, _) => "on",
+                (false, FramegenAsk::Default) => "off (not available here: see the log)",
+                (false, FramegenAsk::ForcedOff) => "off (VICTORY_FRAMEGEN=0)",
+                (false, _) if asked.framegen => "asked, not available",
+                (false, _) => "off",
+            },
+            scene_status(available.dlss || available.framegen, series_s, patched)
+        );
+    }
+    // After the line above: a report (`Report-Log.ps1`) takes the first.
+    if let Some(why) = changed {
+        eprintln!("upscaling      {why}");
+    }
     victory_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
     let image = victory_loader::load(&prepared, &images)?;
     // The program is mapped from the copy `load` wrote: the file's bytes
@@ -435,6 +539,8 @@ fn timers(base: usize, size: usize) {
         }
     });
 }
+
+victory_core::launch_var!("VICTORY_TITLE_WATCHDOG", "0", "The title's 30 s heartbeat watchdog is left running (1); as it is, it is told to quit so a long stall is not ended as a crash");
 
 /// The title's watchdog thread ends the process when the title's heartbeat has not changed for 30
 /// one-second ticks: it writes `0x4D8BD421` to address 0 (`+0x23cf683`, an access violation
@@ -762,6 +868,64 @@ mod tests {
         });
         other.join().unwrap();
         assert_eq!(*order.lock().unwrap(), [1, 2]);
+    }
+
+    /// Without DLSS the title's own FidelityFX upscales: never on Series X
+    /// (frame generation alone), and on Series S only from 1280x720.
+    #[test]
+    fn the_titles_own_upscaler_gets_only_sizes_it_takes() {
+        use super::upscaler_mode;
+        use victory_hle::streamline::Mode;
+        for mode in [Mode::Dlaa, Mode::Quality, Mode::Balanced, Mode::Performance, Mode::UltraPerformance] {
+            // Nothing needs the path: it is not patched in.
+            for (dlss, series_s) in [(false, false), (true, false), (false, true), (true, true)] {
+                assert_eq!(upscaler_mode(false, dlss, series_s, mode), (None, None));
+            }
+            // DLSS takes the upscalings: the scale asked, but no full-size scene.
+            for series_s in [false, true] {
+                let (with, why) = upscaler_mode(true, true, series_s, mode);
+                assert_eq!(with, Some(if mode == Mode::Dlaa { Mode::Quality } else { mode }));
+                assert_eq!(why.is_some(), mode == Mode::Dlaa);
+            }
+            // Series X without DLSS: left out, and said why.
+            let (x, why) = upscaler_mode(true, false, false, mode);
+            assert_eq!(x, None);
+            assert!(why.is_some_and(|w| w.contains("Series X")), "{why:?}");
+            // Series S without DLSS: the title's own scene.
+            let (s, why) = upscaler_mode(true, false, true, mode);
+            assert_eq!(s.map(|m| m.render_size([1920, 1080])), Some([1280, 720]));
+            assert_eq!(why.is_some(), mode != Mode::Quality, "{mode:?}");
+            // Only DLAA asks for a larger scene than that.
+            assert_eq!(why.is_some_and(|w| w.contains("no larger scene")), mode == Mode::Dlaa, "{mode:?}");
+        }
+    }
+
+    /// Streamline is started with the mode that runs, wherever one does.
+    #[test]
+    fn streamline_is_started_with_the_mode_that_runs() {
+        use super::{launch_mode, upscaler_mode};
+        use victory_hle::streamline::Mode;
+        for mode in [Mode::Dlaa, Mode::Quality, Mode::Balanced, Mode::Performance, Mode::UltraPerformance] {
+            for (dlss, series_s) in [(true, false), (true, true), (false, true)] {
+                assert_eq!(Some(launch_mode(dlss, series_s, mode)), upscaler_mode(true, dlss, series_s, mode).0);
+            }
+            // Frame generation alone on Series X: the path is left out.
+            assert_eq!(launch_mode(false, false, mode), mode);
+        }
+    }
+
+    /// The scale is claimed only for a patched renderer.
+    #[test]
+    fn the_status_says_whether_the_renderer_was_patched() {
+        use super::scene_status;
+        use victory_hle::streamline::Mode;
+        for series_s in [false, true] {
+            assert!(scene_status(true, series_s, Some(Mode::Quality)).contains("scene at the quality scale"));
+            assert!(scene_status(true, series_s, None).contains("not patched"));
+            assert_eq!(scene_status(false, series_s, None), "");
+        }
+        assert!(scene_status(true, false, None).contains("idle"));
+        assert!(!scene_status(true, true, None).contains("idle"));
     }
 
     #[test]
