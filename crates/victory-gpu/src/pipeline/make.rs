@@ -1560,8 +1560,11 @@ fn demand_lane(screens_only: bool, reserved: bool, total_workers: usize) -> Dema
 }
 
 /// How many workers make pipelines: `asked` (`VICTORY_PIPELINE_WORKERS`, 1 to
-/// 64), else two thirds of the logical processors, 2 to 16. They run below the
-/// title's own threads, and a cold cache queues hundreds at once.
+/// 64), else three quarters of the logical processors, 2 to 24. They run below
+/// the title's own threads, and a cold cache queues hundreds at once. The
+/// driver compiles each pipeline on one thread, so after a translator change
+/// thousands of compute pipelines wait on the workers; with a warm library
+/// they sit idle (two thirds, at most 16, before).
 fn worker_count(asked: Option<usize>, processors: usize) -> usize {
     worker_count_for(asked, processors, false)
 }
@@ -1570,7 +1573,7 @@ fn worker_count_for(asked: Option<usize>, processors: usize, limited_ram: bool) 
     match asked {
         Some(n) => n.clamp(1, 64),
         None if limited_ram => (processors * 3 / 4).clamp(2, 8),
-        None => (processors * 2 / 3).clamp(2, 16),
+        None => (processors * 3 / 4).clamp(2, 24),
     }
 }
 
@@ -1656,6 +1659,9 @@ fn spawn_worker(i: usize, worker: Worker, workers: usize) -> bool {
         .name(format!("victory-pipelines-{i}"))
         .spawn(move || {
             use windows::Win32::System::Threading::*;
+            if !screens_only {
+                crate::keep_background_thread("victory-pipelines");
+            }
             // Below the title's own threads (loading, recording),
             // and the streaming one, which is below normal itself
             // (`VICTORY_PIPELINE_LOWEST=0`: level with it, as before).
@@ -3091,8 +3097,10 @@ mod tests {
     #[test]
     fn worker_count_follows_the_processors_and_the_switch() {
         assert_eq!(worker_count(None, 1), 2);
-        assert_eq!(worker_count(None, 24), 16);
-        assert_eq!(worker_count(None, 64), 16);
+        assert_eq!(worker_count(None, 24), 18);
+        assert_eq!(worker_count(None, 32), 24);
+        assert_eq!(worker_count_for(None, 32, false), 24);
+        assert_eq!(worker_count(None, 64), 24);
         assert_eq!(worker_count(Some(0), 24), 1);
         assert_eq!(worker_count(Some(20), 24), 20);
         assert_eq!(worker_count_for(None, 8, true), 6);
@@ -3194,7 +3202,7 @@ mod tests {
     fn slow_limit_caps_high_core_cold_compiles_to_one() {
         assert_eq!(slow_limit_for(None, 32), 1);
         assert_eq!(slow_limit_for(None, 24), 1);
-        assert_eq!(slow_limit_for(None, 16), 2);
+        assert_eq!(slow_limit_for(None, 16), 3);
         assert_eq!(slow_limit_for(Some("0"), 32), usize::MAX);
         assert_eq!(slow_limit_for(Some("3"), 32), 3);
     }
