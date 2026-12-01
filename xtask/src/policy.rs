@@ -16,6 +16,8 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    // Python tooling scripts; still pass size, magic, NUL, and encoded-run checks.
+    "py",
     // Our own vector art (docs/art/); an embedded raster fails the encoded-run check.
     "svg",
 ];
@@ -241,6 +243,7 @@ mod tests {
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\">\
                     <circle cx=\"8\" cy=\"8\" r=\"7\"/></svg>\n";
         assert!(check("docs/art/icon.svg", svg).is_empty());
+        assert!(check("tools/victory-mcp/server.py", b"print('ok')\n").is_empty());
     }
 
     #[test]
