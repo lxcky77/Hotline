@@ -716,6 +716,8 @@ struct Job {
 // SAFETY: as for `Lane`.
 unsafe impl Send for Job {}
 
+victory_core::launch_var!("VICTORY_DSTORAGE_PRIORITY", "", "DirectStorage workers at below-normal priority (below; unset: normal)");
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
@@ -939,6 +941,8 @@ fn stream_trace_done(job: &Job, started: std::time::Instant) {
     victory_gpu::stream_trace::request_done(job.note.enqueued, job.note.submitted, started, &ranges);
 }
 
+victory_core::launch_var!("VICTORY_DSTORAGE_BOOST_MS", "0", "A request waiting this many ms lifts the DirectStorage workers from their low priority (0: never)");
+
 /// How long a request may wait for a worker before the workers leave their
 /// low priority (`VICTORY_DSTORAGE_BOOST_MS=<ms>`, 16 is a frame; unset or 0:
 /// never, as before). Only for workers below normal
@@ -952,6 +956,8 @@ fn boost_ms() -> u64 {
     static MS: OnceLock<u64> = OnceLock::new();
     *MS.get_or_init(|| std::env::var("VICTORY_DSTORAGE_BOOST_MS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
 }
+
+victory_core::launch_var!("VICTORY_DSTORAGE_RT_WORKERS", "0", "Workers of their own for real-time DirectStorage queues, 1 to 8 (with VICTORY_DSTORAGE_PRIORITY=below)");
 
 /// Stream fix 4: workers of their own for the real-time queues
 /// (`VICTORY_DSTORAGE_RT_WORKERS=<n>`, 1 to 8, 2 to 4 meant; unset or 0:
@@ -1679,6 +1685,8 @@ fn half_submits() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_DSTORAGE_HALF").is_some_and(|v| v == "1"))
 }
 
+victory_core::launch_var!("VICTORY_DSTORAGE_EXPLICIT", "0", "DirectStorage queues with auto-submit off wait for the title's Submit (1)");
+
 /// Whether queues with the auto-submit-disabled option are honoured
 /// (`VICTORY_DSTORAGE_EXPLICIT=1`, read at launch, default off): such a queue
 /// starts nothing before the title's `Submit`, and a full one waits for it
@@ -1690,6 +1698,8 @@ fn explicit_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_DSTORAGE_EXPLICIT").is_some_and(|v| v == "1"))
 }
+
+victory_core::launch_var!("VICTORY_DSTORAGE_EVENTS", "0", "DirectStorage set-event entries can be enqueued (1)");
 
 /// Whether a set-event entry can be enqueued (`VICTORY_DSTORAGE_EVENTS=1`,
 /// read at launch, default off).

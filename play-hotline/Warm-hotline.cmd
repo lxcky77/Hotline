@@ -19,6 +19,9 @@ set "RUN=%W%\bvh-runs\%TS%-hotline-warm"
 mkdir "%RUN%"
 rem --- rig (menu, control port, run folder, paths, log) ---
 set "VICTORY_MOD_MENU=1"
+rem the F8 menu is drawn inside the picture and never takes the keyboard from the title (VICTORY_MENU_FRAME)
+set "VICTORY_MENU_INPUT=1"
+set "VICTORY_MENU_FRAME=1"
 rem local script control port is OFF by default; add VICTORY_CONTROL=1 in my-settings.txt to enable
 set "VICTORY_CONTROL=0"
 set "VICTORY_CONTROL_PORT=47800"

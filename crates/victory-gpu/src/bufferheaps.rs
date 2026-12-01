@@ -70,6 +70,10 @@ const LINE: u64 = 64 << 10;
 /// did.
 const REST_MS: u64 = 2500;
 
+victory_core::launch_var!("VICTORY_CARD_BUFFER_HEAPS", "0", "The card sides of title buffers' copies lie in shared heaps, not a committed resource each (1)");
+victory_core::launch_var!("VICTORY_TITLE_BUFFER_HEAPS", "0", "Title buffers' copies in the PC's memory lie in shared heaps, not a committed resource each (1)");
+victory_core::launch_var!("VICTORY_BAR_BUFFER_HEAPS", "0", "Windows of title memory in card memory the CPU maps (VICTORY_WINDOWS_BAR_MB) lie in shared heaps, not a committed resource each (1)");
+
 /// Which memory a heap is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {

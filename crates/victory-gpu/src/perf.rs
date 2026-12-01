@@ -77,6 +77,9 @@ impl Live {
         let Some(at) = parse(self.choices, Some(value)) else {
             return Err(format!("{}: {value:?} is not one of {}", self.name, self.choices.join(", ")));
         };
+        if self.name == "wc_no_back" && self.choices[at] == "2" && !crate::wcnoback::upstream_launched() {
+            return Err(format!("{}: 2 (upstream's rule) is a launch value only: start with {}=2", self.name, self.var));
+        }
         if self.is_alt(at) {
             alt_begin();
         }
@@ -776,12 +779,21 @@ pub(crate) static ATTR_SKIP: Live = Live::new(
 /// before; `VICTORY_WC_NO_BACK_MIN_KB`, 1024, the smallest such copy).
 /// `crate::wcnoback`. After TaynanGT/Vice-Tay #462 (trustno1-coder/
 /// VIctory-NVIDIA 50c15a145, 2f81d0c85).
+///
+/// `2`: upstream's own rule (readmet3xt-lab, trustno1-coder/VIctory-NVIDIA),
+/// looser than `1`: every copy in the card's memory that lies whole in
+/// write-combined memory and is at least `VICTORY_WC_NO_BACK_MIN_KB` long,
+/// not under ray-traced lighting. Launch-only, as upstream's is: it is
+/// refused as a live value unless the launch gave it (`wcnoback::upstream`).
 pub(crate) static WC_NO_BACK: Live = Live::new(
     "wc_no_back",
     "VICTORY_WC_NO_BACK",
-    ON_OFF_ALT,
-    "Shader writes into big write-combined buffers stay on the card, no copy-back (VICTORY_WC_NO_BACK)",
+    WC_NO_BACK_CHOICES,
+    "Shader writes into big write-combined buffers stay on the card, no copy-back; 2 = upstream's looser rule, launch only (VICTORY_WC_NO_BACK)",
 );
+
+/// [`WC_NO_BACK`]'s choices: off, ours, upstream's rule, and ours with off in turn.
+pub(crate) const WC_NO_BACK_CHOICES: &[&str] = &["0", "1", "2", "alt"];
 
 /// Whether a refresh looks at a host copy's landing bits without a lock, a
 /// word of 64 pages at a time, and copies a stretch with none set in one go
@@ -1716,96 +1728,9 @@ pub(crate) fn staging_trim() -> bool {
     STAGING_TRIM.on()
 }
 
-/// Every live switch of this module, in the menu's order.
-pub(crate) static ALL: [&Live; 87] = [
-    &TABLED_FRAMES,
-    &READBACK_PENDING,
-    &LIST_COPY_BATCH,
-    &COPY_RUN_MIRROR,
-    &UPLOAD_RESERVE_UNLOCKED,
-    &SEND_ONE_PASS,
-    &SEND_OVERLAP,
-    &UNDER_LOCKFREE,
-    &LAND_ON_HELPER,
-    &BATCH_RETIRE,
-    &REFRESH_LOCKLESS,
-    &REFRESH_BATCH,
-    &SKIP_VIEW_ASK,
-    &ASK_FIRST,
-    &CARD_PASS_BATCH,
-    &CHANGED_RUNS,
-    &LIST_POOL_BIG,
-    &MAPPED_CACHE,
-    &UPLOAD_POOL,
-    &REFRESH_FROM_WRITERS,
-    &KEEP_AHEAD,
-    &WRITTEN_AT,
-    &HOST_TEXTURE_SCOPE,
-    &BAKE_PASS_SKIP,
-    &WIDE_EACH_INLINE,
-    &WATCH_LARGE_XMEM,
-    &TEXTURE_HELD_CAP,
-    &SETTLE_UNLOCKED,
-    &SEND_FREE_FIRST,
-    &TEXBACK_SAME,
-    &TEXBACK_WHOLE,
-    &TEXBACK_DEDUPE,
-    &ATTR_SKIP,
-    &PSO_DEMAND_FIRST,
-    &PSO_EXTRA_WORKERS,
-    &PSO_BOOST,
-    &PSO_DEMAND_MOST,
-    &PSO_DEDUPE,
-    &GUARD_LOCK_SPLIT,
-    &OPEN_UNLOCKED,
-    &PSO_EXTRA_PREWARM,
-    &PSO_BASE_FIRST,
-    &MESH_YZ_OLD,
-    &VIEW_WORDS_KEPT,
-    &UNORDERED_NOW_OFF,
-    &LET_GO_STAMP_KEPT,
-    &A0_COUNT,
-    &TILE_LISTS,
-    &MAP_DECOUPLE,
-    &ENTRY_BURST,
-    &TITLE_RAISE,
-    &GATE_ALWAYS,
-    &FENCE_NARROW,
-    &WROTE_PARTS,
-    &FLIGHT_CAPTURE,
-    &MAP_FIRST,
-    &STREAM_FIRST,
-    &SHOW_NEW_ONLY,
-    &DSTORAGE_OVERWRITE,
-    &DSTORAGE_FILE_HOLD,
-    &HASH_SLICES,
-    &PRESENT_DRAIN,
-    &WC_NO_BACK,
-    &LAND_FREE,
-    &ALIAS_PROTECT_UNLOCKED,
-    &WINDOW_IDLE,
-    &WINDOW_BUDGET,
-    &STAGING_TRIM,
-    &SUBMIT_SPLIT,
-    &TABLE_SAME,
-    &PASS_FRAME,
-    &FRAME_THROTTLE,
-    &RANGE_MEMO,
-    &PARALLEL_COPY_BACK,
-    &PORT_GUARD,
-    &WRITTEN_EPOCHS,
-    &CHEAP_PREP,
-    &PREP_SPLIT,
-    &STRETCH_ROUTE,
-    &BURY_ASIDE,
-    &SWEEP_ASIDE,
-    &UNIFIED_BACK,
-    &WC_PIECES,
-    &UNIFIED_ALIAS,
-    &UNIFIED_KEEP_STORES,
-    &TABLED_KEEP,
-    &UNIFIED_NONCOHERENT,
-];
+// Every live switch of this kind in the crate (`ALL`), in the menu's order:
+// written by build.rs from the declarations (see `crate::switches`).
+include!(concat!(env!("OUT_DIR"), "/perf_all.rs"));
 
 /// The switch named `name`.
 pub(crate) fn find(name: &str) -> Option<&'static Live> {

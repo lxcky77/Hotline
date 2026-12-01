@@ -37,6 +37,8 @@ const PIPELINES: &str = "known-pipelines.bin";
 const STAGES: [&str; 8] =
     ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
 
+victory_core::launch_var!("VICTORY_PIPELINE_BOOK", "0", "The pipelines the title creates are kept in the pipeline books (1)");
+
 /// `VICTORY_PIPELINE_BOOK=1`: the pipelines the title creates are kept.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -760,6 +762,8 @@ pub fn seed_from(dir: &Path, early: &str, slow: &str) -> (Vec<SeedEntry>, usize)
         .collect();
     (entries, missing)
 }
+
+victory_core::launch_var!("VICTORY_EARLY_SEED", "", "The early-seed file of pipelines to start early (unset: none)");
 
 /// The entries of `VICTORY_EARLY_SEED`'s file, read once (none unset or
 /// unreadable, said once).

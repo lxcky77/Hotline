@@ -116,6 +116,12 @@ upstream repositories linked below.
   the delay-loaded `d3d12.dll`, the version of the runtime beside the exe) and
   **gurvancampion/VIctory-NVIDIA** 7ef182e7d (wzl271; the exports for GNU
   targets); re-implemented.
+- From 0.4.5-exp: **Marsietiss/Mangrove** `dev/0.4.5-exp` 7f98128e (the switch
+  registry, `VICTORY_WC_NO_BACK=2` beside the stricter `1`, the menu drawn in
+  the picture, the launcher's large copy-back option). The write-combined
+  no-copy-back rule itself is **readmet3xt-lab**'s (trustno1-coder/VIctory-NVIDIA
+  50c15a145 and 2f81d0c85; reported by TaynanGT/Vice-Tay #462); the motion blur
+  switch whose pattern that option follows is **fever308**'s (Mangrove #11).
 - **fever308**: Mangrove PR #7 (the NPC stretch findings) and the 64-list test
   that showed where the stretch comes from.
 - **lxcky77**: shared-memory and lock-wait counters, window and write-tracking

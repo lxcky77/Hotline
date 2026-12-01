@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 pub mod cash;
 pub mod gameplay;
 
+crate::launch_var!("VICTORY_MOD_ADDRESSES", "", "The local title-address file (unset: the default places)");
+
 /// Local title-address file locations, in priority order.
 pub fn address_paths() -> Vec<std::path::PathBuf> {
     if let Some(path) = std::env::var_os("VICTORY_MOD_ADDRESSES") {

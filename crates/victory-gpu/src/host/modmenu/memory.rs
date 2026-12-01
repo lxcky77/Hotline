@@ -549,10 +549,14 @@ pub(crate) fn scan_command(request: &Value) -> Result<Value, String> {
     Ok(obj(reply))
 }
 
+victory_core::launch_var!("VICTORY_CONTROL_WRITE", "0", "Writes through the control port and the menu: memory (allow-listed), the clock, teleport, cash (1)");
+
 /// Whether writes are asked for (`VICTORY_CONTROL_WRITE=1`).
 pub(crate) fn write_on() -> bool {
     crate::switch::on("VICTORY_CONTROL_WRITE")
 }
+
+victory_core::launch_var!("VICTORY_CONTROL_WRITE_ALLOW", "", "The memory-write allow-list (unset: memory-write-allow.txt in VICTORY_RUN_DIR)");
 
 /// Where the allow-list is.
 pub(crate) fn allow_path() -> Option<std::path::PathBuf> {

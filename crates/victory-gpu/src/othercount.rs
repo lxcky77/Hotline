@@ -68,6 +68,8 @@ impl Counts {
 
 static COUNTS: Counts = Counts::new();
 
+victory_core::launch_var!("VICTORY_OTHER_COUNT", "0", "Who holds the memory shared with the card is counted and said (1)");
+
 /// `VICTORY_OTHER_COUNT=1`, read once.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

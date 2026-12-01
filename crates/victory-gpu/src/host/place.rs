@@ -348,6 +348,8 @@ fn shaders_own(src: usize, len: usize) -> Option<std::sync::Arc<Shadow>> {
     crate::shadow::peek(src as u64, len as u64).filter(|s| owned(s.written(), s.in_place(), s.stores_kept(), by_address_sources()))
 }
 
+victory_core::launch_var!("VICTORY_BVH_SIZE_COPY", "0", "A source shaders store in by address undeclared is copied out of its card copy at its place (1)");
+
 /// `VICTORY_BVH_SIZE_COPY=1` (off unless asked for): a source that shaders
 /// store in by address without declaring it (the ray-tracing structure
 /// builder's compacted sizes, which the title copies from where the builder

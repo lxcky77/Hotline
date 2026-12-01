@@ -1,0 +1,88 @@
+# position	name	var	choices (first: default)	what	text at launch
+0	tabled_frames	VICTORY_TABLED_FRAMES	8,60,240,alt	Table slots left to their draws, frames (VICTORY_TABLED_FRAMES)	8
+1	readback_pending	VICTORY_READBACK_PENDING	0,1,alt	Texture read-backs count as in the air (VICTORY_READBACK_PENDING)	0
+2	list_copy_batch	VICTORY_LIST_COPY_BATCH	1,0,alt	Table fills: one descriptor-copy call per table (VICTORY_LIST_COPY_BATCH)	1
+3	copy_run_mirror	VICTORY_COPY_RUN_MIRROR	1,0,alt	Title descriptor copies mirrored per run (VICTORY_COPY_RUN_MIRROR)	1
+4	upload_reserve_unlocked	VICTORY_UPLOAD_RESERVE_UNLOCKED	1,0,alt	Upload arenas reserved outside their lock (VICTORY_UPLOAD_RESERVE_UNLOCKED)	1
+5	send_one_pass	VICTORY_SEND_ONE_PASS	0,1,alt	Card sends laid out in one pass (VICTORY_SEND_ONE_PASS)	0
+6	send_overlap	VICTORY_SEND_OVERLAP	1,0,alt	Card sends: copies overlap list recording (VICTORY_SEND_OVERLAP)	1
+7	under_lockfree	VICTORY_UNDER_LOCKFREE	1,0,alt	Under-writes slots read lock-free (VICTORY_UNDER_LOCKFREE)	1
+8	land_on_helper	VICTORY_LAND_ON_HELPER	0,1,alt	Landed lists reset on the helper thread (VICTORY_LAND_ON_HELPER)	0
+9	batch_retire	VICTORY_BATCH_RETIRE	0,1,alt	Retired resources batched per thread (VICTORY_BATCH_RETIRE)	0
+10	refresh_lockless	VICTORY_REFRESH_LOCKLESS	0,1,alt	Texture refreshes read without the mapping lock (VICTORY_REFRESH_LOCKLESS)	0
+11	refresh_batch	VICTORY_REFRESH_BATCH	0,1,alt	Texture refreshes grouped under one mapping lock (VICTORY_REFRESH_BATCH)	0
+12	skip_view_ask	VICTORY_SKIP_VIEW_ASK	0,1,alt	Write-watch askings of known views skipped (VICTORY_SKIP_VIEW_ASK)	0
+13	ask_first	VICTORY_ASK_FIRST	0,1,alt	Overlap the submission's write-watch queries with planning (VICTORY_ASK_FIRST)	0
+14	card_pass_batch	VICTORY_CARD_PASS_BATCH	0,1,alt	Batch card hash and compare passes (VICTORY_CARD_PASS_BATCH)	0
+15	changed_runs	VICTORY_CHANGED_RUNS	0,1,alt	Find changed byte runs with SSE2 (VICTORY_CHANGED_RUNS)	0
+16	list_pool_big	VICTORY_LIST_POOL_BIG	0,1,alt	Deeper idle host-list pool, new lists taken from it (VICTORY_LIST_POOL_BIG)	0
+17	mapped_cache	VICTORY_MAPPED_CACHE	0,1,alt	Readable-span cache across submissions (VICTORY_MAPPED_CACHE)	0
+18	upload_pool	VICTORY_UPLOAD_POOL	0,1,alt	Reuse mapped list upload buffers after reset (VICTORY_UPLOAD_POOL)	0
+19	refresh_from_writers	VICTORY_REFRESH_FROM_WRITERS	0,1,2	Serve refreshes under other writers on card (VICTORY_REFRESH_FROM_WRITERS)	0
+20	keep_ahead	VICTORY_KEEP_AHEAD	0,1,alt	Keep unaffected refreshes after title writes (VICTORY_KEEP_AHEAD)	0
+21	written_at	VICTORY_WRITTEN_AT	0,1,alt	Title writes flush only the fills/refreshes they overlap (VICTORY_WRITTEN_AT)	0
+22	host_texture_scope	VICTORY_HOST_TEXTURE_SCOPE	0,1	Limit host-pressure reclaim to unmapped placed textures (VICTORY_HOST_TEXTURE_SCOPE)	0
+23	bake_pass_skip	VICTORY_BAKE_PASS_SKIP	0,1,alt	Skip the ~1.5 s full-heap texture pass before bakes (VICTORY_BAKE_PASS_SKIP)	0
+24	wide_each_inline	VICTORY_WIDE_EACH_INLINE	0,1,alt	Refresh jobs of 0-1 pieces run inline, no worker hand-off (VICTORY_WIDE_EACH_INLINE)	0
+25	watch_large_xmem	VICTORY_WATCH_LARGE_XMEM	0,1	Write-watch large XMemAllocDefault blocks, later blocks only (VICTORY_WATCH_LARGE_XMEM)	0
+26	texture_held_cap	VICTORY_TEXTURE_HELD_CAP	1024,128,256	Texture pass stops after this many slots held back for room (VICTORY_TEXTURE_HELD_CAP)	1024
+27	settle_unlocked	VICTORY_SETTLE_UNLOCKED	0,1,alt	Settles wait for landings without the submission lock (VICTORY_SETTLE_UNLOCKED)	0
+28	send_free_first	VICTORY_SEND_FREE_FIRST	0,1,alt	Lists in front of the first one that waits are sent before the wait (VICTORY_SEND_FREE_FIRST)	0
+29	texback_same	VICTORY_TEXBACK_SAME	0,1,alt	Texture read-backs write only the differing bytes (VICTORY_TEXBACK_SAME)	0
+30	texback_whole	VICTORY_TEXBACK_WHOLE	0,1,alt	Texture read-backs covering their whole allocation skip reading title memory (VICTORY_TEXBACK_WHOLE)	0
+31	texback_dedupe	VICTORY_TEXBACK_DEDUPE	0,1,alt	Texture read-backs a later one in the same flight overwrites are dropped (VICTORY_TEXBACK_DEDUPE)	0
+32	attr_skip	VICTORY_ATTR_SKIP	0,1,2,3	Fetch back nothing from GPU-read-only (1) / and write-combined (2) memory; 3 verifies (VICTORY_ATTR_SKIP)	0
+33	pso_demand_first	VICTORY_PSO_DEMAND_FIRST	0,1,alt	Pipelines that draws keep waiting for are made first (VICTORY_PSO_DEMAND_FIRST)	0
+34	pso_extra_workers	VICTORY_PSO_EXTRA_WORKERS	0,4,8,16	Extra pipeline workers for draw-requested pipelines (VICTORY_PSO_EXTRA_WORKERS)	0
+35	pso_boost	VICTORY_PSO_BOOST	0,1,alt	Draw-requested pipelines made at normal thread priority (VICTORY_PSO_BOOST)	0
+36	pso_demand_most	VICTORY_PSO_DEMAND_MOST	0,1,alt	Demand lane: most-blocking pipeline first (VICTORY_PSO_DEMAND_MOST)	0
+37	pso_dedupe	VICTORY_PSO_DEDUPE	0,1	Identical title pipelines share one host pipeline job (VICTORY_PSO_DEDUPE)	0
+38	guard_lock_split	VICTORY_GUARD_LOCK_SPLIT	0,1,alt	Write faults open their block outside the guards' lock (VICTORY_GUARD_LOCK_SPLIT)	0
+39	open_unlocked	VICTORY_OPEN_UNLOCKED	0,1,alt	The title's copies open a lone guarded block with no take of the guards' lock (VICTORY_OPEN_UNLOCKED)	0
+40	pso_extra_prewarm	VICTORY_PSO_EXTRA_PREWARM	0,1	Extra pipeline workers also prewarm the early list (VICTORY_PSO_EXTRA_PREWARM)	0
+41	pso_base_first	VICTORY_PSO_BASE_FIRST	0,1	Prewarm order: compute, then one per shader set, then variants (VICTORY_PSO_BASE_FIRST)	0
+42	mesh_yz_old	VICTORY_MESH_YZ_OLD	0,1	dev.21 mesh indirect rule: Y or Z of 0 runs nothing (VICTORY_MESH_YZ_OLD)	0
+43	view_words_kept	VICTORY_VIEW_WORDS_KEPT	0,1	dev.21 placed views: console words 12-15 kept (VICTORY_VIEW_WORDS_KEPT)	0
+44	unordered_now_off	VICTORY_UNORDERED_NOW_OFF	0,1	dev.21: small UAV textures not made with their views (VICTORY_UNORDERED_NOW_OFF)	0
+45	let_go_stamp_kept	VICTORY_LET_GO_STAMP_KEPT	0,1	dev.21 sweep: a copy let go keeps its used stamp (VICTORY_LET_GO_STAMP_KEPT)	0
+46	a0_count	VICTORY_A0_COUNT	log,0,1	A0-RIGHT: count mesh records drawn only because of (X,1,1), per pipeline (log: with victory_gpu::indirect=info)	log
+47	tile_lists	VICTORY_TILE_LISTS	off,keep,fence,both	GPU tile lists kept from title bytes / fenced (VICTORY_TILE_LISTS)	off
+48	map_decouple	VICTORY_MAP_DECOUPLE	0,1,2,3	Mapping calls and frees off the guards' lock (VICTORY_MAP_DECOUPLE)	0
+49	entry_burst	VICTORY_ENTRY_BURST	0,1,2	World-entry memory burst: stock kept, windows off the table lock (VICTORY_ENTRY_BURST)	0
+50	title_raise	VICTORY_TITLE_RAISE	0,1,alt	Title threads below normal run our locked code at above normal (VICTORY_TITLE_RAISE)	0
+51	gate_always	VICTORY_GATE_ALWAYS	0,1,2,3	Draws that would leave a hole wait for their pipeline at every scene (VICTORY_GATE_ALWAYS)	0
+52	fence_narrow	VICTORY_FENCE_NARROW	0,1,alt	Blocking fence waits wait for their value alone, no settle (VICTORY_FENCE_NARROW)	0
+53	wrote_parts	VICTORY_WROTE_PARTS	0,1,alt	Our own writes of title memory mark their 4 KiB parts, not the 64 KiB page (VICTORY_WROTE_PARTS)	0
+54	flight_capture	VICTORY_FLIGHT_CAPTURE	0,1,alt	Landings read card copies as their flight left them (VICTORY_FLIGHT_CAPTURE)	0
+55	map_first	VICTORY_MAP_FIRST	0,1,alt	Mapping calls go before texture refreshes; same pages kept in place (VICTORY_MAP_FIRST)	0
+56	stream_first	VICTORY_STREAM_FIRST	0,1,alt	Index-picked textures a DirectStorage write just covered go first (VICTORY_STREAM_FIRST)	0
+57	show_new_only	VICTORY_SHOW_NEW_ONLY	0,1,alt	SHOW_AFTER neutral texture only for host textures made this frame (VICTORY_SHOW_NEW_ONLY)	0
+58	dstorage_overwrite	VICTORY_DSTORAGE_OVERWRITE	0,1	DirectStorage source and zlib buffers reused, not zeroed first (VICTORY_DSTORAGE_OVERWRITE)	0
+59	dstorage_file_hold	VICTORY_DSTORAGE_FILE_HOLD	0,1	A file released with DirectStorage reads in flight stays open until they are done (VICTORY_DSTORAGE_FILE_HOLD)	0
+60	hash_slices	VICTORY_HASH_SLICES	0,1	Card copies' piece hashes are slices of shared buffers (VICTORY_HASH_SLICES)	0
+61	present_drain	VICTORY_PRESENT_DRAIN	0,1,2,alt	Flights settled at each present (1), or the title held to the landed frame before (2) (VICTORY_PRESENT_DRAIN)	0
+62	wc_no_back	VICTORY_WC_NO_BACK	0,1,2,alt	Shader writes into big write-combined buffers stay on the card, no copy-back; 2 = upstream's looser rule, launch only (VICTORY_WC_NO_BACK)	0
+63	land_free	VICTORY_LAND_FREE	0,1,alt	Landing bits of host copies looked at without a lock, a word at a time (VICTORY_LAND_FREE)	0
+64	alias_protect_unlocked	VICTORY_ALIAS_PROTECT_UNLOCKED	0,1,fault,guard,alt	Aliased blocks change protection outside the guards' lock (VICTORY_ALIAS_PROTECT_UNLOCKED)	0
+65	window_idle_s	VICTORY_WINDOW_IDLE_S	0,30,10,5,2	Let go windows of title memory unasked for N seconds (VICTORY_WINDOW_IDLE_S)	0
+66	window_budget_mb	VICTORY_WINDOW_BUDGET_MB	0,4096,3072,2048,1024	Windows of title memory over N MB go, coldest first (VICTORY_WINDOW_BUDGET_MB)	0
+67	staging_trim	VICTORY_STAGING_TRIM	0,1	Keep one empty staging block instead of up to eight (VICTORY_STAGING_TRIM)	0
+68	submit_split	VICTORY_SUBMIT_SPLIT	0,1,alt	Submissions prepared on one thread and sent by another (VICTORY_SUBMIT_SPLIT)	0
+69	table_same	VICTORY_TABLE_SAME	0,1,alt	Table entries a list already brought up to date are left as they are (VICTORY_TABLE_SAME)	0
+70	pass_frame	VICTORY_PASS_FRAME	0,1,alt	Once-a-frame passes keyed by their lists' frame, not the title's origin count (VICTORY_PASS_FRAME)	0
+71	frame_throttle	VICTORY_FRAME_THROTTLE	0,flip,gate,writer,writer_n	The title's flip (flip) or origin (gate; writer, writer_n: its title-memory writers) wait held until its frame landed (VICTORY_FRAME_THROTTLE)	0
+72	range_memo	VICTORY_RANGE_MEMO	0,1,alt	Copies remember the ranges they took whole, unwritten ones not read again (VICTORY_RANGE_MEMO)	0
+73	parallel_copy_back	VICTORY_PARALLEL_COPY_BACK	0,1,alt	A landing's merges into title memory on more threads (VICTORY_PARALLEL_COPY_BACK; _THREADS, 8)	0
+74	port_guard	VICTORY_PORT_GUARD	0,1,skip,free,alt	Askings neither wait for another's arming nor for the guards' lock when theirs is done (VICTORY_PORT_GUARD; skip, free: one part)	0
+75	written_epochs	VICTORY_WRITTEN_EPOCHS	0,1,alt	Write journal notes in a lock-free table, not the locked map (VICTORY_WRITTEN_EPOCHS)	0
+76	cheap_prep	VICTORY_CHEAP_PREP	0,1,alt	Fan-outs sized by measured work; title writes find what they touch by index (VICTORY_CHEAP_PREP)	0
+77	prep_split	VICTORY_PREP_SPLIT	0,1,2	Time the preparing's stages (1), and list steps and draws too (2); measure only (VICTORY_PREP_SPLIT)	0
+78	stretch_route	VICTORY_STRETCH_ROUTE	0,1,alt	Count bytes copies are given before the flight that changes them landed (VICTORY_STRETCH_ROUTE)	0
+79	bury_aside	VICTORY_BURY_ASIDE	0,1,2,alt	Retired host objects taken out and dropped by a thread of their own, at most 64 buries behind (VICTORY_BURY_ASIDE)	0
+80	sweep_aside	VICTORY_SWEEP_ASIDE	0,1,alt	Spares the sweep trims are dropped apart, after the lag, not by the submitting thread (VICTORY_SWEEP_ASIDE)	0
+81	unified_back	VICTORY_UNIFIED_BACK	0,1,ro,alt	Shader writes copied back by memory class: 1 #3838's set, ro GPU read-only only; held at 0 with ray-traced lighting (VICTORY_UNIFIED_BACK)	0
+82	wc_pieces	VICTORY_WC_PIECES	2,1,0	With unified_back=1: write-combined pieces of any copy (2), card copies (1), all-write-combined card copies (0) (VICTORY_WC_PIECES)	2
+83	unified_alias	VICTORY_UNIFIED_ALIAS	1,0,2	With unified_back: what another copy holds is copied back (1 #3838's, 0 off, 2 any copy and views) (VICTORY_UNIFIED_ALIAS)	1
+84	unified_keep_stores	VICTORY_UNIFIED_KEEP_STORES	0,1,alt	With unified_back: card copies with writes left send only changed dwords (1) or written pages whole (0, upstream) (VICTORY_UNIFIED_KEEP_STORES)	0
+85	tabled_keep	VICTORY_TABLED_KEEP	0,1,alt	Slots remapped or streamed that a table read lately are queued after the grace, not dropped (VICTORY_TABLED_KEEP)	0
+86	unified_noncoherent	VICTORY_UNIFIED_NONCOHERENT	0,1,alt	With unified_back=1: cached non-coherent memory copied back too (VICTORY_UNIFIED_NONCOHERENT)	0

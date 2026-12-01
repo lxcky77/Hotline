@@ -65,6 +65,8 @@ pub(crate) fn low_ram_from(raw: Option<&str>, total: Option<u64>) -> bool {
     }
 }
 
+victory_core::launch_var!("VICTORY_LOW_RAM", "0", "The low-RAM mode: 1 on, auto with 20 GiB of RAM or less");
+
 pub(crate) fn low_ram_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -621,6 +623,8 @@ pub(crate) fn limited_host_ram() -> bool {
     *LIMITED.get_or_init(|| memory_status().is_some_and(|s| s.ullTotalPhys <= 32 * GIB))
 }
 
+victory_core::launch_var!("VICTORY_PRESSURE_PHYSICAL", "0", "Host memory pressure judged by physical memory only (1)");
+
 fn physical_only() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_PRESSURE_PHYSICAL").is_some_and(|v| v == "1"))
@@ -761,6 +765,8 @@ pub(crate) fn prefetch_limit(bytes: u64, pressure: bool, critical: bool, limited
         bytes
     }
 }
+
+victory_core::launch_var!("VICTORY_PIPELINE_PRESSURE", "0", "Pipeline workers and the speculative prewarm follow host memory (1)");
 
 /// `VICTORY_PIPELINE_PRESSURE=1` (trustno1-coder/VIctory-NVIDIA #1173; off by
 /// default): pipeline workers and speculative prewarming follow host memory.

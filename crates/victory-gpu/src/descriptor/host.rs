@@ -435,6 +435,8 @@ struct Flip {
     late: Option<u64>,
 }
 
+victory_core::launch_var!("VICTORY_SHOW_AFTER", "0", "A slot shows a new texture only once the submission with its upload has finished (1)");
+
 /// Whether a title slot shows a texture that is new to it only once the
 /// submission with its upload has finished (`VICTORY_SHOW_AFTER=1`; off).
 /// Shown at once, the lists already on the card read it by index while it is
@@ -591,6 +593,8 @@ fn neutral() -> Option<&'static ID3D12Resource> {
         })
         .as_ref()
 }
+
+victory_core::launch_var!("VICTORY_NEUTRAL_UNMAKE", "0", "A slot made null again, or a texture slot not made yet, shows the neutral texture, not a null view (1)");
 
 /// `VICTORY_NEUTRAL_UNMAKE=1` (default off, = the old path byte for byte):
 /// a slot made null again ([`HostHeap::unmake`]), or a dynamic slot whose

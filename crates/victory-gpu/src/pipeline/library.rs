@@ -816,6 +816,8 @@ fn store(library: &Library, wide: &HSTRING, pso: &ID3D12PipelineState) {
     }
 }
 
+victory_core::launch_var!("VICTORY_LIBRARY_STORE_LATER", "0", "A pipeline made while a save holds the library is handed out at once and stored by the save (1)");
+
 /// Whether a pipeline made while a save holds the library is handed out at
 /// once and stored by the save ([`store_later`]) instead of waiting for it.
 /// Off by default; `VICTORY_LIBRARY_STORE_LATER=1` turns it on. With
@@ -874,6 +876,8 @@ fn store_later(library: &Library) {
     let stored = |Later(wide, pso)| store(library, &wide, &pso);
     drain(&LATER, locks, stored);
 }
+
+victory_core::launch_var!("VICTORY_LIBRARY_SAVE_S", "20", "Seconds between saves of the pipeline library, at least 5");
 
 /// How often a save may come: `VICTORY_LIBRARY_SAVE_S` seconds, 20 by
 /// default and at least 5 (each writes the whole library).

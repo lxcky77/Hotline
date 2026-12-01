@@ -459,6 +459,8 @@ pub(crate) fn parse_no_hit(no_hit: Option<&std::ffi::OsStr>, builder: Option<&st
 #[cfg(windows)]
 static NO_HIT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+victory_core::launch_var!("VICTORY_BVH_BUILDER", "0", "The ray-tracing structure builder runs (1); also makes bvh_no_hit start on");
+
 /// Whether node tests answer no hit until the builder has run whole: the
 /// launch's [`parse_no_hit`] until [`set_no_hit`] changes it.
 #[cfg(windows)]

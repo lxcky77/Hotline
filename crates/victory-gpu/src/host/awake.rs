@@ -61,6 +61,8 @@ enum Mode {
     ByTurns,
 }
 
+victory_core::launch_var!("VICTORY_CARD_AWAKE", "0", "Keeps the card's clocks up between submissions with a small compute load (1), or on and off by turns of 20 s (turns)");
+
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("VICTORY_CARD_AWAKE").as_deref() {

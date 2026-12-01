@@ -349,6 +349,8 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
     true
 }
 
+victory_core::launch_var!("VICTORY_TEXTURE_NO_WAIT", "0", "A texture refresh that finds title memory being remapped goes on without waiting (1)");
+
 /// Whether a texture refresh that finds the runtime remapping title memory
 /// goes on without waiting for it (`VICTORY_TEXTURE_NO_WAIT=1`; off by
 /// default).

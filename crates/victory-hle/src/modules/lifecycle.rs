@@ -244,6 +244,8 @@ fn hook(hwnd: HWND) {
     }
 }
 
+victory_core::launch_var!("VICTORY_KEEP_ACTIVE", "0", "The title is told it stays active when its window loses focus (1)");
+
 /// `VICTORY_KEEP_ACTIVE=1` (see [`window_proc`]).
 fn keep_active() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -543,6 +545,41 @@ fn constrain_then_suspend(constrain: &[Registration], suspend: &[Registration]) 
     }
 }
 
+/// Tells the title it is constrained (`true`) or running again (`false`):
+/// its constrained-change routines run with that flag, in the order asked,
+/// on a thread of their own (a routine may wait for the title's other
+/// threads). The interactive mod menu with `VICTORY_MENU_INPUT=2` asks: the
+/// Platform documentation's console constrains a title that loses input focus
+/// and tells it so, and tells it again when it is the foreground again.
+pub(crate) fn tell_constrained(constrained_now: bool) {
+    use std::sync::mpsc::{Sender, channel};
+    static TELL: std::sync::OnceLock<Option<Mutex<Sender<bool>>>> = std::sync::OnceLock::new();
+    let tell = TELL.get_or_init(|| {
+        let (send, receive) = channel::<bool>();
+        let spawned = std::thread::Builder::new().name("victory-constrain".into()).spawn(move || {
+            for flag in receive {
+                let routines = constrained().clone();
+                tracing::info!(constrained = flag, routines = routines.len(), "the title is told its constrained state");
+                notify(&routines, flag);
+            }
+        });
+        spawned.ok().map(|_| Mutex::new(send))
+    });
+    match tell {
+        Some(send) => {
+            let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(constrained_now);
+        }
+        None => tracing::warn!("no thread to tell the title its constrained state"),
+    }
+}
+
+/// Runs each of `routines` with `flag`.
+fn notify(routines: &[Registration], flag: bool) {
+    for &(_, routine, context) in routines {
+        routine(u8::from(flag), context as *mut c_void);
+    }
+}
+
 /// Set in the environment of a relaunched `victory`: an inherited handle
 /// of the process it replaces.
 const RELAUNCHED_FROM: &str = "VICTORY_RELAUNCHED_FROM";
@@ -672,6 +709,23 @@ mod tests {
 
     extern "system" fn recording_routine(flag: u8, context: *mut c_void) {
         CALLS.lock().unwrap().push((context as usize, flag));
+    }
+
+    /// What `told_routine` saw: (context, flag) per call, in order.
+    static TOLD: Mutex<Vec<(usize, u8)>> = Mutex::new(Vec::new());
+
+    extern "system" fn told_routine(flag: u8, context: *mut c_void) {
+        TOLD.lock().unwrap().push((context as usize, flag));
+    }
+
+    /// The interactive mod menu's tell (`VICTORY_MENU_INPUT=2`): every
+    /// constrained-change routine with true, then every one with false.
+    #[test]
+    fn the_title_is_told_constrained_then_running() {
+        let r: Routine = told_routine;
+        notify(&[(1, r, 7), (2, r, 8)], true);
+        notify(&[(1, r, 7), (2, r, 8)], false);
+        assert_eq!(*TOLD.lock().unwrap(), [(7, 1), (8, 1), (7, 0), (8, 0)]);
     }
 
     #[test]

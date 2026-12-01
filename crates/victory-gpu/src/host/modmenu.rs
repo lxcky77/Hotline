@@ -7,7 +7,10 @@
 //! window of our own (its own thread, always on top, not drawn into the
 //! title's frames) with the frame line's numbers twice a second and the
 //! switches below, which apply at once, and a button that writes them as
-//! `set "VICTORY_..."` lines for a launcher (`window`).
+//! `set "VICTORY_..."` lines for a launcher (`window`). With
+//! `VICTORY_MENU_INPUT=1` the window never takes the foreground: F6 shows it
+//! passive, F8 interactive, and the title's input stays whole or reads as
+//! without focus (`input`).
 //!
 //! The control port: JSON lines on 127.0.0.1 (`VICTORY_CONTROL_PORT`,
 //! 47800), one client at a time, for the same numbers and switches, the
@@ -49,11 +52,14 @@
 
 pub(crate) mod clock;
 pub(crate) mod control;
+pub(crate) mod frame;
+pub(crate) mod input;
 pub(crate) mod json;
 pub(crate) mod memory;
 pub(crate) mod controls;
 mod start_state;
 mod window;
+pub(crate) mod wired;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -89,11 +95,15 @@ fn epoch() -> Instant {
     *EPOCH.get_or_init(Instant::now)
 }
 
+victory_core::launch_var!("VICTORY_MOD_MENU", "0", "The mod menu, F8 (1)");
+
 /// Whether the menu is asked for.
 fn menu_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::switch::on("VICTORY_MOD_MENU"))
 }
+
+victory_core::launch_var!("VICTORY_CONTROL", "0", "The control port for agents, JSON lines on 127.0.0.1 (1)");
 
 /// Whether the control port is asked for.
 fn control_on() -> bool {
@@ -121,6 +131,8 @@ pub(crate) fn publish(frame: Frame, game_window: usize) {
         START_STATE.call_once(start_state::spawn);
     }
 }
+
+victory_core::launch_var!("VICTORY_CONTROL_PORT", "47800", "The control port's TCP port (1024 and up)");
 
 fn start() {
     let _ = epoch();
@@ -241,6 +253,8 @@ pub(crate) const LISTS: [usize; 4] = [16, 32, 64, 512];
 /// `VICTORY_LATE_WAIT_LISTS_UNLOCK=1`: 64 and 512 cause stale data and a
 /// title crash (a read of 0xffffffffffffffff).
 pub(crate) const LISTS_LOCKED_MAX: usize = 32;
+
+victory_core::launch_var!("VICTORY_LATE_WAIT_LISTS_UNLOCK", "0", "The menu and the port may set late_wait_lists to 64 and 512 (1; stale data, a title crash)");
 
 /// Whether `VICTORY_LATE_WAIT_LISTS_UNLOCK=1` lifts [`LISTS_LOCKED_MAX`].
 pub(crate) fn lists_unlocked() -> bool {
@@ -398,6 +412,8 @@ impl Settings {
     }
 }
 
+victory_core::launch_var!("VICTORY_MOD_SETTINGS", "", "Where the menu's export writes launcher lines (unset: mod-menu-settings.txt beside the exe)");
+
 /// Where the settings file goes: `VICTORY_MOD_SETTINGS`, else
 /// `mod-menu-settings.txt` beside the exe (the launchers' `play-coolfox`).
 pub(crate) fn settings_path() -> std::path::PathBuf {
@@ -417,131 +433,11 @@ pub(crate) fn save_settings() -> std::io::Result<std::path::PathBuf> {
     Ok(path)
 }
 
-/// A live switch, by the name the control port uses.
-pub(crate) struct Switch {
-    pub name: &'static str,
-    /// The launch variable it stands for.
-    pub var: &'static str,
-    pub choices: &'static [&'static str],
-}
-
-pub(crate) const SWITCHES: [Switch; 107] = [
-    Switch { name: "late_wait_lists", var: "VICTORY_LATE_WAIT_LISTS", choices: &["16", "32", "64", "512"] },
-    Switch { name: "guard_tells_textures", var: "VICTORY_GUARD_TELLS_TEXTURES", choices: &["0", "1"] },
-    Switch { name: "frame_cap", var: "VICTORY_FRAME_UNCAP", choices: &["launch", "30"] },
-    Switch { name: "pause_log_stats", var: "(none)", choices: &["0", "1"] },
-    Switch { name: "bvh_no_hit", var: "VICTORY_BVH_NO_HIT", choices: &["0", "1"] },
-    Switch { name: "ambient", var: "VICTORY_AMBIENT", choices: &crate::ambient::CHOICES },
-    Switch { name: "dump_next_frame", var: "VICTORY_CAPTURE", choices: &["1"] },
-    Switch { name: "framegen", var: "VICTORY_FRAMEGEN_X", choices: &crate::streamline::LIVE_CHOICES },
-    Switch { name: "framegen_ui", var: "VICTORY_FRAMEGEN_UI", choices: &crate::streamline::UI_CHOICES },
-    Switch { name: "dlss_mode", var: "VICTORY_DLSS_MODE", choices: &crate::streamline::plan::DLSS_MODE_CHOICES },
-    Switch { name: "time_of_day", var: "(title clock)", choices: &["0", "6", "12", "18", "22"] },
-    Switch { name: "time_scale", var: "(title time scale)", choices: &["0.1", "0.25", "0.5", "1", "1.5", "2"] },
-    Switch { name: "reflection_miss", var: "VICTORY_REFLECTION", choices: &crate::reflection::LIVE_CHOICES },
-    Switch { name: "indirect_batch", var: "VICTORY_INDIRECT_BATCH", choices: &["launch", "0", "1", "2"] },
-    Switch { name: "indirect_window", var: "VICTORY_INDIRECT_WINDOW", choices: &["launch", "0", "1"] },
-    Switch { name: "refresh_waits_writers", var: "VICTORY_REFRESH_WAITS_WRITERS", choices: &["0", "1"] },
-    Switch { name: "cascade_alpha", var: "VICTORY_CASCADE_ALPHA_SKIP", choices: &["run", "skip"] },
-    Switch { name: "water_inscatter", var: "VICTORY_WATER_INSCATTER", choices: &["null", "title"] },
-    Switch { name: "water_scatter", var: "VICTORY_WATER_SCATTER", choices: &["null", "title"] },
-    // The CPU-preparing switches of `crate::perf` (their names and choices
-    // are that module's: `perf_switches_match_their_module`).
-    Switch { name: "tabled_frames", var: "VICTORY_TABLED_FRAMES", choices: crate::perf::TABLED_CHOICES },
-    Switch { name: "readback_pending", var: "VICTORY_READBACK_PENDING", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "list_copy_batch", var: "VICTORY_LIST_COPY_BATCH", choices: crate::perf::ON_FIRST_ALT },
-    Switch { name: "copy_run_mirror", var: "VICTORY_COPY_RUN_MIRROR", choices: crate::perf::ON_FIRST_ALT },
-    Switch { name: "upload_reserve_unlocked", var: "VICTORY_UPLOAD_RESERVE_UNLOCKED", choices: crate::perf::ON_FIRST_ALT },
-    Switch { name: "send_overlap", var: "VICTORY_SEND_OVERLAP", choices: crate::perf::ON_FIRST_ALT },
-    Switch { name: "under_lockfree", var: "VICTORY_UNDER_LOCKFREE", choices: crate::perf::ON_FIRST_ALT },
-    Switch { name: "send_one_pass", var: "VICTORY_SEND_ONE_PASS", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "land_on_helper", var: "VICTORY_LAND_ON_HELPER", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "batch_retire", var: "VICTORY_BATCH_RETIRE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "refresh_lockless", var: "VICTORY_REFRESH_LOCKLESS", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "refresh_batch", var: "VICTORY_REFRESH_BATCH", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "skip_view_ask", var: "VICTORY_SKIP_VIEW_ASK", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "ask_first", var: "VICTORY_ASK_FIRST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "card_pass_batch", var: "VICTORY_CARD_PASS_BATCH", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "changed_runs", var: "VICTORY_CHANGED_RUNS", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "list_pool_big", var: "VICTORY_LIST_POOL_BIG", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "mapped_cache", var: "VICTORY_MAPPED_CACHE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "upload_pool", var: "VICTORY_UPLOAD_POOL", choices: crate::perf::ON_OFF_ALT },
-    Switch {
-        name: "refresh_from_writers",
-        var: "VICTORY_REFRESH_FROM_WRITERS",
-        choices: crate::perf::FROM_WRITERS_CHOICES,
-    },
-    Switch { name: "keep_ahead", var: "VICTORY_KEEP_AHEAD", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "written_at", var: "VICTORY_WRITTEN_AT", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "host_texture_scope", var: "VICTORY_HOST_TEXTURE_SCOPE", choices: &["0", "1"] },
-    Switch { name: "bake_pass_skip", var: "VICTORY_BAKE_PASS_SKIP", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "wide_each_inline", var: "VICTORY_WIDE_EACH_INLINE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "watch_large_xmem", var: "VICTORY_WATCH_LARGE_XMEM", choices: &["0", "1"] },
-    Switch { name: "texture_held_cap", var: "VICTORY_TEXTURE_HELD_CAP", choices: &["1024", "128", "256"] },
-    Switch { name: "settle_unlocked", var: "VICTORY_SETTLE_UNLOCKED", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "send_free_first", var: "VICTORY_SEND_FREE_FIRST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "texback_same", var: "VICTORY_TEXBACK_SAME", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "texback_whole", var: "VICTORY_TEXBACK_WHOLE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "texback_dedupe", var: "VICTORY_TEXBACK_DEDUPE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "attr_skip", var: "VICTORY_ATTR_SKIP", choices: &["0", "1", "2", "3"] },
-    Switch { name: "pso_demand_first", var: "VICTORY_PSO_DEMAND_FIRST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "pso_extra_workers", var: "VICTORY_PSO_EXTRA_WORKERS", choices: &["0", "4", "8", "16"] },
-    Switch { name: "pso_boost", var: "VICTORY_PSO_BOOST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "pso_demand_most", var: "VICTORY_PSO_DEMAND_MOST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "pso_dedupe", var: "VICTORY_PSO_DEDUPE", choices: &["0", "1"] },
-    Switch { name: "guard_lock_split", var: "VICTORY_GUARD_LOCK_SPLIT", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "open_unlocked", var: "VICTORY_OPEN_UNLOCKED", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "pso_extra_prewarm", var: "VICTORY_PSO_EXTRA_PREWARM", choices: &["0", "1"] },
-    Switch { name: "pso_base_first", var: "VICTORY_PSO_BASE_FIRST", choices: &["0", "1"] },
-    Switch { name: "mesh_yz_old", var: "VICTORY_MESH_YZ_OLD", choices: crate::perf::DEV21_CHOICES },
-    Switch { name: "view_words_kept", var: "VICTORY_VIEW_WORDS_KEPT", choices: crate::perf::DEV21_CHOICES },
-    Switch { name: "unordered_now_off", var: "VICTORY_UNORDERED_NOW_OFF", choices: crate::perf::DEV21_CHOICES },
-    Switch { name: "let_go_stamp_kept", var: "VICTORY_LET_GO_STAMP_KEPT", choices: crate::perf::DEV21_CHOICES },
-    Switch { name: "a0_count", var: "VICTORY_A0_COUNT", choices: crate::perf::A0_COUNT_CHOICES },
-    // A0-RIGHT: any 16-digit mesh (or pixel) shader hashes, comma-separated;
-    // the menu offers only `none`.
-    Switch { name: "mesh_yz_old_only", var: "VICTORY_MESH_YZ_OLD_ONLY", choices: &["none"] },
-    Switch { name: "tile_lists", var: "VICTORY_TILE_LISTS", choices: crate::perf::TILE_LISTS_CHOICES },
-    Switch { name: "map_decouple", var: "VICTORY_MAP_DECOUPLE", choices: crate::perf::MAP_DECOUPLE_CHOICES },
-    Switch { name: "entry_burst", var: "VICTORY_ENTRY_BURST", choices: crate::perf::ENTRY_BURST_CHOICES },
-    Switch { name: "title_raise", var: "VICTORY_TITLE_RAISE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "gate_always", var: "VICTORY_GATE_ALWAYS", choices: crate::perf::GATE_ALWAYS_CHOICES },
-    Switch { name: "fence_narrow", var: "VICTORY_FENCE_NARROW", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "wrote_parts", var: "VICTORY_WROTE_PARTS", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "flight_capture", var: "VICTORY_FLIGHT_CAPTURE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "present_drain", var: "VICTORY_PRESENT_DRAIN", choices: crate::perf::PRESENT_DRAIN_CHOICES },
-    Switch { name: "map_first", var: "VICTORY_MAP_FIRST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "stream_first", var: "VICTORY_STREAM_FIRST", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "show_new_only", var: "VICTORY_SHOW_NEW_ONLY", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "dstorage_overwrite", var: "VICTORY_DSTORAGE_OVERWRITE", choices: &["0", "1"] },
-    Switch { name: "dstorage_file_hold", var: "VICTORY_DSTORAGE_FILE_HOLD", choices: &["0", "1"] },
-    Switch { name: "hash_slices", var: "VICTORY_HASH_SLICES", choices: &["0", "1"] },
-    Switch { name: "wc_no_back", var: "VICTORY_WC_NO_BACK", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "land_free", var: "VICTORY_LAND_FREE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "alias_protect_unlocked", var: "VICTORY_ALIAS_PROTECT_UNLOCKED", choices: crate::perf::ALIAS_PROTECT_CHOICES },
-    Switch { name: "window_idle_s", var: "VICTORY_WINDOW_IDLE_S", choices: &["0", "30", "10", "5", "2"] },
-    Switch { name: "window_budget_mb", var: "VICTORY_WINDOW_BUDGET_MB", choices: &["0", "4096", "3072", "2048", "1024"] },
-    Switch { name: "staging_trim", var: "VICTORY_STAGING_TRIM", choices: &["0", "1"] },
-    Switch { name: "submit_split", var: "VICTORY_SUBMIT_SPLIT", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "table_same", var: "VICTORY_TABLE_SAME", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "tabled_keep", var: "VICTORY_TABLED_KEEP", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "pass_frame", var: "VICTORY_PASS_FRAME", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "frame_throttle", var: "VICTORY_FRAME_THROTTLE", choices: crate::perf::FRAME_THROTTLE_CHOICES },
-    Switch { name: "range_memo", var: "VICTORY_RANGE_MEMO", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "parallel_copy_back", var: "VICTORY_PARALLEL_COPY_BACK", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "port_guard", var: "VICTORY_PORT_GUARD", choices: crate::perf::PORT_GUARD_CHOICES },
-    Switch { name: "written_epochs", var: "VICTORY_WRITTEN_EPOCHS", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "cheap_prep", var: "VICTORY_CHEAP_PREP", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "prep_split", var: "VICTORY_PREP_SPLIT", choices: crate::perf::PREP_SPLIT_CHOICES },
-    Switch { name: "stretch_route", var: "VICTORY_STRETCH_ROUTE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "bury_aside", var: "VICTORY_BURY_ASIDE", choices: crate::perf::BURY_ASIDE_CHOICES },
-    Switch { name: "sweep_aside", var: "VICTORY_SWEEP_ASIDE", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "unified_back", var: "VICTORY_UNIFIED_BACK", choices: crate::perf::UNIFIED_BACK_CHOICES },
-    Switch { name: "wc_pieces", var: "VICTORY_WC_PIECES", choices: &["2", "1", "0"] },
-    Switch { name: "unified_alias", var: "VICTORY_UNIFIED_ALIAS", choices: &["1", "0", "2"] },
-    Switch { name: "unified_keep_stores", var: "VICTORY_UNIFIED_KEEP_STORES", choices: crate::perf::ON_OFF_ALT },
-    Switch { name: "unified_noncoherent", var: "VICTORY_UNIFIED_NONCOHERENT", choices: crate::perf::ON_OFF_ALT },
-];
+/// Every live switch, by the name the control port uses, in the control
+/// port's order (`name`, `var`: the launch variable it stands for,
+/// `choices`): the switch index (`crate::switches`), made from each
+/// switch's own declaration. Nothing to add here for a new switch.
+pub(crate) static SWITCHES: crate::switches::Table = crate::switches::Table::new();
 
 /// Where `now` (a [`switch_value`]) stands in `choices`: the choice itself,
 /// or one followed by what it stands for (`launch (black)`, `estimate 0.8`).
@@ -559,14 +455,10 @@ pub(crate) fn next_choice(name: &str, choices: &[&'static str]) -> &'static str 
 }
 
 /// Whether a switch is shown: the clock's only with their addresses and
-/// writes on, the capture only with a capture folder.
+/// writes on, the capture only with a capture folder (each switch's own
+/// `shown`, `wired`).
 pub(crate) fn shown(name: &str) -> bool {
-    match name {
-        "time_of_day" => clock::hour_at().is_some(),
-        "time_scale" => clock::scale_at().is_some(),
-        "dump_next_frame" => capture_on(),
-        _ => true,
-    }
+    crate::switches::find(name).is_none_or(|e| e.shown())
 }
 
 /// Whether frames can be captured (`VICTORY_CAPTURE`, diagnostics builds).
@@ -577,38 +469,15 @@ pub(crate) fn capture_on() -> bool {
     false
 }
 
-/// A switch's value now, as text.
+/// A switch's value now, as text (each switch's own `value`).
 pub(crate) fn switch_value(name: &str) -> Option<String> {
-    let s = Settings::now();
-    Some(match name {
-        "late_wait_lists" => s.lists.to_string(),
-        "guard_tells_textures" => u8::from(s.tells).to_string(),
-        "frame_cap" => if s.cap30 { "30" } else { "launch" }.to_string(),
-        "pause_log_stats" => u8::from(s.log_paused).to_string(),
-        "bvh_no_hit" => u8::from(s.no_hit).to_string(),
-        "ambient" => crate::ambient::live_text(),
-        "framegen" => crate::streamline::live_text(),
-        "framegen_ui" => crate::streamline::ui_text().to_string(),
-        "dlss_mode" => crate::streamline::dlss_mode_text(),
-        "dump_next_frame" => {
-            #[cfg(feature = "diagnostics")]
-            let asked = crate::capture::dump_asked();
-            #[cfg(not(feature = "diagnostics"))]
-            let asked = 0;
-            format!("last asked: frame {asked}")
-        }
-        "time_of_day" => clock::time().map_or("not readable".into(), |(h, m, s)| format!("{h:02}:{m:02}:{s:02}")),
-        "time_scale" => clock::scale().map_or("not readable".into(), |v| format!("{v}")),
-        "reflection_miss" => crate::reflection::live_text(),
-        "indirect_batch" => crate::draw::live_batches_text(),
-        "indirect_window" => crate::draw::live_windows_text(),
-        "refresh_waits_writers" => u8::from(s.waits_writers).to_string(),
-        "cascade_alpha" => if s.cascade_skip { "skip" } else { "run" }.to_string(),
-        "water_inscatter" => if s.water_null { "null" } else { "title" }.to_string(),
-        "water_scatter" => if s.scatter_null { "null" } else { "title" }.to_string(),
-        "mesh_yz_old_only" => crate::indirect::mesh_yz_old_only_text(),
-        other => return crate::perf::find(other).map(crate::perf::Live::text),
-    })
+    crate::switches::find(name).map(|e| e.value())
+}
+
+/// Sets a switch by name from text (the control port's `set_switch`): each
+/// switch's own check and setter, said in the log.
+pub(crate) fn set_switch(name: &str, value: &str) -> Result<(), String> {
+    crate::switches::find(name).ok_or_else(|| crate::switches::not_a_switch(name))?.set(value)
 }
 
 /// What `value` asks a switch for, checked; nothing is changed.
@@ -719,10 +588,7 @@ pub(crate) fn parse_change(name: &str, value: &str) -> Result<Change, String> {
                     format!("{}: {v:?} is not one of {}", live.name, live.choices.join(", "))
                 })
             }
-            None => Err(format!(
-                "{other:?} is not a live switch (late_wait_lists, guard_tells_textures, frame_cap, pause_log_stats, bvh_no_hit, ambient, framegen, framegen_ui, dlss_mode, dump_next_frame, time_of_day, time_scale, reflection_miss, indirect_batch, indirect_window, refresh_waits_writers, cascade_alpha, water_inscatter, water_scatter, {})",
-                crate::perf::ALL.iter().map(|l| l.name).collect::<Vec<_>>().join(", ")
-            )),
+            None => Err(crate::switches::not_a_switch(other)),
         },
     }
 }
@@ -881,6 +747,27 @@ pub(super) fn publish_pace(second: super::pace::Summary) {
     *LAST_PACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(second);
 }
 
+/// Draws a frame not drawn for want of a host pipeline, as the last frame
+/// line counted them (bits; `u64::MAX`: not yet). Only with the menu drawn in
+/// the frame, whose plate shows it.
+static DROPPED: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub(super) fn publish_dropped(a_frame: f64) {
+    if frame::asked() {
+        DROPPED.store(a_frame.to_bits(), Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn dropped() -> Option<f64> {
+    let bits = DROPPED.load(Ordering::Relaxed);
+    (bits != u64::MAX).then(|| f64::from_bits(bits))
+}
+
+/// The last whole second's frame times (`VICTORY_FRAME_PACE=1`).
+fn last_pace() -> Option<super::pace::Summary> {
+    *LAST_PACE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// What the menu and `get_stats` show.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Stats {
@@ -898,7 +785,7 @@ pub(crate) fn stats() -> Stats {
     let vram = crate::host::host()
         .and_then(|h| h.video_memory_groups())
         .map(|[own, shared]| [own[0] >> 20, own[1] >> 20, shared[1] >> 20]);
-    let pace = *LAST_PACE.lock().unwrap_or_else(|e| e.into_inner());
+    let pace = last_pace();
     Stats { frame: last_frame(), pace, vram, ram: process_memory_mb(), frames: crate::frame::current() }
 }
 

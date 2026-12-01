@@ -39,6 +39,8 @@ static FLIPPED: AtomicBool = AtomicBool::new(true);
 const TOKEN_ON_TIMEOUT: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
 
+victory_core::launch_var!("VICTORY_FRAME_INTERVAL_MS", "", "The frame interval in ms (unset: from VICTORY_FRAME_UNCAP; 1: 16.667, max: 0)");
+
 /// The interval switch's text: `VICTORY_FRAME_INTERVAL_MS`, else
 /// `VICTORY_FRAME_UNCAP` (`1`: 16.667, `max`: 0). Keep in step with
 /// `victory_loader::frame_rate::interval_spec`, which patches the title.
@@ -413,6 +415,8 @@ pub(crate) extern "system" fn wait(
     );
     hr
 }
+
+victory_core::launch_var!("VICTORY_TIMER_LOG", "0", "How even the frames are, logged every 5 s (1)");
 
 /// How even the frames are (`VICTORY_TIMER_LOG=1`): the times between frame
 /// beginnings, logged every 5 s by bands, with the pairs of a short frame

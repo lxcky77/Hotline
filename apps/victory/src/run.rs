@@ -4,6 +4,8 @@ use anyhow::{Context, Result};
 
 use crate::{Console, Unimplemented};
 
+victory_core::launch_var!("VICTORY_SKIP_CPU_CHECK", "0", "Starts the title on a CPU without AVX2 (1; under CPU emulation such as Intel SDE)");
+
 #[cfg(any(windows, test))]
 const SKIP_CPU_CHECK_ENV: &str = "VICTORY_SKIP_CPU_CHECK";
 
@@ -34,6 +36,8 @@ fn check_cpu_features() -> Result<()> {
     let skip = std::env::var(SKIP_CPU_CHECK_ENV).ok();
     check_cpu_features_with(has_avx2, skip.as_deref())
 }
+
+victory_core::launch_var!("VICTORY_RENDERER_TEMPORAL", "0", "The renderer's temporal path, with a patched image of its own (1)");
 
 #[cfg(windows)]
 pub fn run(

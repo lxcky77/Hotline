@@ -27,6 +27,8 @@ use std::sync::atomic::AtomicU8;
 
 use super::*;
 
+victory_core::launch_var!("VICTORY_FETCH_CHECK", "0", "Pieces fetched while a later flight wrote them are caught by hash (1, with VICTORY_RELAY_COPY)");
+
 /// `VICTORY_FETCH_CHECK=1`; off by default until a run has shown how often a
 /// piece is caught (the frame-rate line says so) and what the hashes cost
 /// (3-4 ms for 96 MB beside the merge, spread over the threads that land).

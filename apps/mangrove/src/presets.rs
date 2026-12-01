@@ -534,9 +534,186 @@ impl Group {
     }
 }
 
+/// "Experimental: skip large copy-back": exactly these four settings when it
+/// is on, nothing when it is off.
+pub const EXP_COPY_BACK: [(&str, &str); 4] = [
+    ("VICTORY_LATE_WAIT_LISTS", "256"),
+    ("VICTORY_WC_NO_BACK", "2"),
+    ("VICTORY_WC_NO_BACK_MIN_KB", "256"),
+    ("VICTORY_UNIFIED_BACK", "0"),
+];
+pub const EXP_LABEL: &str = "Experimental: skip large copy-back";
+pub const EXP_REFUSED_RAM: &str = "Off: this option needs more than 16 GB of RAM; with 16 GB or less it can run the PC out of memory.";
+pub const EXP_REFUSED_RT: &str = "Off: ray-traced lighting needs the safe copy-back, so nothing is skipped.";
+pub const EXP_REFUSED_FASTCOPY: &str = "Off: Fast copy is on and already changes the copy-back; use one of the two.";
+/// Shown while the option is in effect.
+pub const EXP_HINT: &str = "Skip large copy-back is on: faster on the test PC, but textures can flicker and brightness can be wrong. Not the console's behaviour. If the picture breaks, turn it off; to report a problem, send the log.";
+
+/// Whether the "Experimental: skip large copy-back" option is refused for
+/// this RAM class: the 16 GB RAM launcher is the one chosen (by preset), or
+/// the PC itself has [`RAM16_MAX_GB`] GB of RAM or less (so 8 GB too). An
+/// unknown RAM size (0) does not refuse by itself.
+pub fn low_ram(hw: &Hw, memory: Memory) -> bool {
+    memory == Memory::Ram16 || (hw.ram_mb > 0 && gb(hw.ram_mb) <= RAM16_MAX_GB)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Merged {
     pub groups: Vec<Group>,
+}
+
+#[cfg(test)]
+mod exp_copy_back_tests {
+    use super::*;
+
+    fn src(settings: &[(&str, &str)]) -> Vec<Source> {
+        vec![Source {
+            label: "preset: x".into(),
+            settings: settings
+                .iter()
+                .map(|(n, v)| Setting { name: n.to_string(), value: v.to_string(), console: None })
+                .collect(),
+        }]
+    }
+
+    fn lines(m: &Merged) -> Vec<(String, String)> {
+        m.lines().into_iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+    }
+
+    fn is_exp(n: &str) -> bool {
+        EXP_COPY_BACK.iter().any(|(k, _)| *k == n)
+    }
+
+    #[test]
+    fn off_changes_nothing_for_every_preset_file_and_choice() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../play-coolfox/presets");
+        let mut files = 0;
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let text = decode(&std::fs::read(&path).unwrap());
+            let id = path.file_stem().unwrap().to_string_lossy().to_string();
+            let f = parse(&path.file_name().unwrap().to_string_lossy(), &id, &text);
+            files += 1;
+            for console in [Console::S, Console::X] {
+                let base = merge(&[Source { label: id.clone(), settings: f.settings.clone() }], console);
+                for (rt, fast) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let mut m = base.clone();
+                    assert_eq!(m.skip_copy_back(false, rt, fast, false), None);
+                    assert_eq!(m, base, "{id} {console:?} off must not touch the merge");
+                    let mut m = base.clone();
+                    let refused = m.skip_copy_back(true, rt, fast, false);
+                    if rt || fast {
+                        assert!(refused.is_some());
+                        assert_eq!(m, base, "refused leaves the merge alone");
+                    } else {
+                        assert_eq!(refused, None);
+                        for (n, v) in EXP_COPY_BACK {
+                            assert_eq!(m.lines().iter().filter(|(k, _)| *k == n).count(), 1, "{n} once");
+                            assert!(m.lines().contains(&(n, v)), "{n}={v}");
+                        }
+                        let rest: Vec<_> = lines(&m).into_iter().filter(|(n, _)| !is_exp(n)).collect();
+                        let want: Vec<_> = lines(&base).into_iter().filter(|(n, _)| !is_exp(n)).collect();
+                        assert_eq!(rest, want);
+                    }
+                }
+            }
+        }
+        assert!(files >= 3, "the shipped presets were read");
+    }
+
+    #[test]
+    fn low_ram_refuses_and_a_big_pc_does_not() {
+        let hw = |ram_gb: u64| Hw { ram_mb: ram_gb * 1024 - 300, ..Default::default() };
+        // Control: 32 GB and 24 GB RAM on the normal launcher are not refused; unknown RAM is not either.
+        assert!(!low_ram(&hw(32), Memory::Normal));
+        assert!(!low_ram(&hw(24), Memory::Card8));
+        assert!(!low_ram(&Hw::default(), Memory::Normal));
+        // Must fail without the rule: 16 GB and 8 GB RAM, and the 16 GB launcher on any PC.
+        assert!(low_ram(&hw(16), Memory::Normal));
+        assert!(low_ram(&hw(8), Memory::Normal));
+        assert!(low_ram(&hw(32), Memory::Ram16));
+        for (big, memory) in [(true, Memory::Normal), (false, Memory::Normal), (true, Memory::Ram16)] {
+            let mut m = merge(&src(&[("VICTORY_OTHER_COUNT", "1")]), Console::S);
+            let base = m.clone();
+            let refused = m.skip_copy_back(true, false, false, !big || memory == Memory::Ram16);
+            if !big || memory == Memory::Ram16 {
+                assert_eq!(refused, Some(EXP_REFUSED_RAM));
+                assert_eq!(m, base, "refused: nothing set");
+                assert!(m.lines().iter().all(|(n, _)| !is_exp(n)));
+            }
+        }
+        // Control: the same call on a big PC sets the four lines.
+        let mut m = merge(&src(&[]), Console::S);
+        assert_eq!(m.skip_copy_back(true, false, false, low_ram(&hw(32), Memory::Normal)), None);
+        assert!(EXP_COPY_BACK.iter().all(|(n, v)| m.lines().contains(&(*n, *v))));
+        // Off stays off, whatever the RAM.
+        let mut m = merge(&src(&[]), Console::S);
+        let base = m.clone();
+        assert_eq!(m.skip_copy_back(false, false, false, true), None);
+        assert_eq!(m, base);
+        assert!(EXP_REFUSED_RAM.len() < 120 && !EXP_REFUSED_RAM.contains(char::from(10)), "one plain line");
+    }
+
+    #[test]
+    fn on_sets_exactly_four_lines() {
+        let mut m = merge(&src(&[("VICTORY_OTHER_COUNT", "1")]), Console::S);
+        assert_eq!(m.skip_copy_back(true, false, false, false), None);
+        assert_eq!(
+            m.lines(),
+            [
+                ("VICTORY_OTHER_COUNT", "1"),
+                ("VICTORY_LATE_WAIT_LISTS", "256"),
+                ("VICTORY_WC_NO_BACK", "2"),
+                ("VICTORY_WC_NO_BACK_MIN_KB", "256"),
+                ("VICTORY_UNIFIED_BACK", "0"),
+            ]
+        );
+    }
+
+    #[test]
+    fn on_wins_over_a_preset_line_of_the_same_name_once() {
+        let mut m = merge(&src(&[("VICTORY_WC_NO_BACK", "1"), ("VICTORY_LATE_WAIT_LISTS", "32")]), Console::X);
+        assert_eq!(m.skip_copy_back(true, false, false, false), None);
+        assert_eq!(m.lines().iter().filter(|(n, _)| *n == "VICTORY_WC_NO_BACK").count(), 1);
+        assert!(m.lines().contains(&("VICTORY_WC_NO_BACK", "2")));
+        assert!(m.lines().contains(&("VICTORY_LATE_WAIT_LISTS", "256")));
+        assert_eq!(m.groups[0].replaced, 2, "the window says the preset lines were set again");
+    }
+
+    #[test]
+    fn rt_and_fast_copy_refuse_and_set_nothing() {
+        for (rt, fast, why) in [(true, false, EXP_REFUSED_RT), (false, true, EXP_REFUSED_FASTCOPY), (true, true, EXP_REFUSED_RT)] {
+            let mut m = merge(&src(&[("VICTORY_WC_NO_BACK", "1")]), Console::S);
+            let before = m.clone();
+            assert_eq!(m.skip_copy_back(true, rt, fast, false), Some(why));
+            assert_eq!(m, before);
+        }
+    }
+
+    #[test]
+    fn a_fresh_merge_for_another_preset_has_none_of_it() {
+        let a = src(&[("VICTORY_OTHER_COUNT", "1")]);
+        let b = src(&[("VICTORY_CARD_BUFFERS_MB", "1024")]);
+        let mut m = merge(&a, Console::S);
+        assert_eq!(m.skip_copy_back(true, false, false, false), None);
+        let m2 = merge(&b, Console::S);
+        assert!(m2.lines().iter().all(|(n, _)| !is_exp(n)));
+        for on in [true, false, true] {
+            let mut m = merge(&a, Console::S);
+            m.skip_copy_back(on, false, false, false);
+            assert_eq!(m.lines().len(), if on { 5 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn file_text_lines_pass_check() {
+        let mut m = merge(&src(&[]), Console::S);
+        m.skip_copy_back(true, false, false, false);
+        for l in m.display().into_iter().filter(|l| !l.starts_with('#')) {
+            assert!(check(&l).is_ok(), "{l}");
+        }
+        assert!(m.display().iter().any(|l| l == "# Experimental: skip large copy-back"));
+    }
 }
 
 #[cfg(test)]
@@ -690,6 +867,39 @@ impl Merged {
                 ..Default::default()
             });
         }
+        None
+    }
+
+    /// "Experimental: skip large copy-back". Apply to a fresh preset merge for
+    /// this launch, like [`Merged::motion_blur`]. Off touches nothing. On sets
+    /// exactly [`EXP_COPY_BACK`] (a line of the same name from a preset or
+    /// my-settings is dropped, so each name is set once) in a group of its own,
+    /// except on a 16 GB or 8 GB RAM setup (`low_ram`, see [`low_ram`]), with
+    /// ray-traced lighting or with Fast copy: then nothing is set and the
+    /// reason comes back.
+    pub fn skip_copy_back(&mut self, on: bool, rt: bool, fastcopy: bool, low_ram: bool) -> Option<&'static str> {
+        if !on {
+            return None;
+        }
+        if low_ram {
+            return Some(EXP_REFUSED_RAM);
+        }
+        if rt {
+            return Some(EXP_REFUSED_RT);
+        }
+        if fastcopy {
+            return Some(EXP_REFUSED_FASTCOPY);
+        }
+        for g in &mut self.groups {
+            let before = g.lines.len();
+            g.lines.retain(|(n, _)| !EXP_COPY_BACK.iter().any(|(k, _)| k == n));
+            g.replaced += before - g.lines.len();
+        }
+        self.groups.push(Group {
+            label: EXP_LABEL.into(),
+            lines: EXP_COPY_BACK.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
+            ..Default::default()
+        });
         None
     }
 

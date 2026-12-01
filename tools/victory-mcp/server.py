@@ -237,6 +237,10 @@ def t_list_switches(args):
     return control("list_switches")
 
 
+def t_list_registry(args):
+    return control("list_registry")
+
+
 def t_set_switch(args):
     name, value = args.get("name"), args.get("value")
     if not isinstance(name, str) or value is None:
@@ -499,17 +503,16 @@ TOOLS = [
                   "process RAM, frames begun.", S, t_get_stats),
     ("list_switches", "The emulator switches that can change while the game runs, with values and choices.", S,
      t_list_switches),
-    ("set_switch", "Change a live switch: late_wait_lists (16/32/64/512; 32 = stretch fix), guard_tells_textures "
-                   "(0/1), frame_cap (launch/30, only after an uncapped launch), pause_log_stats (0/1), "
-                   "bvh_no_hit (0/1: ray node tests answer no hit; acts at the next bind), ambient (estimate, "
-                   "constant:<level> e.g. constant:10/100/1000, off, launch, or a share like 0.8), dump_next_frame "
-                   "(1; needs VICTORY_CAPTURE), time_of_day (hour 0-23 or hh:mm) and time_scale (0.1-2.0) where "
-                   "list_switches shows them (VICTORY_CONTROL_WRITE=1 + local address file), "
-                   "refresh_waits_writers (0/1: a refresh under another copy's writes in the air waits for "
-                   "them). mod4: reflection_miss "
-                   "(launch/black/title/grey:<level>: what CS_RayMiss leaves; title = the sky/probe light the "
-                   "title wrote), indirect_batch (launch/0/1/2) and indirect_window (launch/0/1): the indirect "
-                   "argument clamps; a change ends any open batch or window.",
+    ("list_registry", "Every live switch with its default, all its choices, what it does and when it is live, "
+                      "and the launch variables of the GPU crate with their values now (the switch registry).", S,
+     t_list_registry),
+    ("set_switch", "Change a live switch by name: list_switches gives every switch shown now with its value and "
+                   "choices, list_registry what each does and its default. The value is one of its choices, or "
+                   "for these a form beyond them: ambient (a share like 0.8, constant:<level> e.g. constant:100), "
+                   "reflection_miss (grey:<level>), time_of_day (an hour 0-23 or hh:mm), time_scale (any 0.1 to "
+                   "2.0), mesh_yz_old_only (16-digit shader hashes, comma-separated). A value is checked before "
+                   "anything changes; a switch that is not live now (frame_cap before an uncapped launch, the "
+                   "clock without its addresses) refuses and says why.",
      {"type": "object", "properties": {"name": {"type": "string"}, "value": {"type": "string"}},
       "required": ["name", "value"], "additionalProperties": False}, t_set_switch),
     ("set_time", "Set the game's clock (hour 0-23, optional minute): the time_of_day switch. Needs a launch with "

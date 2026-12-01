@@ -96,6 +96,8 @@ pub(crate) const MOST: u64 = 64;
 /// The pages a piece (within one 64 KiB block) can touch.
 const PIECE_PAGES: usize = crate::land::BLOCK / PAGE;
 
+victory_core::launch_var!("VICTORY_LAZY_LAND", "0", "Landings merged lazily (1; not with VICTORY_READER_PROBE_LEN or VICTORY_INPLACE)");
+
 /// See the file.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

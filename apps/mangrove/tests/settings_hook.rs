@@ -436,3 +436,37 @@ fn cmd_applies_the_file_the_window_writes() {
         assert_eq!(out.vars.get("VICTORY_WIDE_THREADS").map(String::as_str), Some("3"));
     }
 }
+
+/// "Experimental: skip large copy-back" through the real block: on adds exactly
+/// its four variables to what the same file would give without it; off adds none.
+#[test]
+fn exp_copy_back_sets_exactly_four_variables_and_off_none() {
+    let card = shipped(CARD8_ID);
+    let sources = [Source { label: format!("preset: {}", card.label()), settings: card.settings.clone() }];
+    for (console, name) in [(Console::S, "exp-s"), (Console::X, "exp-x")] {
+        let header = ["Mangrove launcher window: test".to_string()];
+        let run = |on: bool, rt: bool, fast: bool, tag: &str| {
+            let mut m = presets::merge(&sources, console);
+            m.skip_copy_back(on, rt, fast, false);
+            let dir = hostile_dir(&format!("{name}{tag}"));
+            let file = dir.join(presets::APPLIED_FILE);
+            std::fs::write(&file, m.file_text(&header, &[])).unwrap();
+            let out = run_block(&format!("{name}{tag}"), Some(&file));
+            assert_eq!(out.skipped, Some(0));
+            out.vars
+        };
+        let off = run(false, false, false, "-off");
+        for (n, _) in presets::EXP_COPY_BACK {
+            assert!(!off.contains_key(n), "off sets nothing of it: {n}");
+        }
+        let on = run(true, false, false, "-on");
+        let mut want = off.clone();
+        for (n, v) in presets::EXP_COPY_BACK {
+            want.insert(n.to_string(), v.to_string());
+        }
+        assert_eq!(on, want, "{console:?}: on = off plus exactly the four");
+        // refused with rt or fast copy: the same environment as off.
+        assert_eq!(run(true, true, false, "-rt"), off);
+        assert_eq!(run(true, false, true, "-fast"), off);
+    }
+}

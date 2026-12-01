@@ -160,8 +160,99 @@ fn show_editor(hwnd: HWND, field: MouseField, value: f32) {
     unsafe {
         let edit = item(hwnd, ID_MOUSE_VALUE);
         ShowWindow(edit, SW_SHOW);
-        SetFocus(edit);
+        // With the overlay the menu never has the keyboard: [`key`] types
+        // into the editor.
+        if !overlay() {
+            SetFocus(edit);
+        }
         SendMessageW(edit, EM_SETSEL, 0, -1);
+    }
+}
+
+/// A key for the overlay's open prompt (`input::KEY_MESSAGE`); true when
+/// the prompt took it. The rebind prompt takes the key; the number editor
+/// takes digits, a point, a minus, Backspace, Enter (apply) and Esc.
+pub(super) fn key(hwnd: HWND, vk: u16) -> bool {
+    let Some(prompt) = PROMPT.get() else { return false };
+    match prompt {
+        Prompt::Key(old) => {
+            let Ok(vk) = u8::try_from(vk) else { return true };
+            if u16::from(vk) == VK_F8 {
+                return false;
+            }
+            let (vehicle, i) = SELECTED.get();
+            let result = backend().and_then(|backend| backend.rebind(vehicle, i, old, vk)).map(|()| {
+                cancel(hwnd);
+                "Binding updated live. Select Save on the Controls page to keep it.".into()
+            });
+            report(hwnd, result);
+        }
+        Prompt::Mouse(field) => {
+            let edit = item(hwnd, ID_MOUSE_VALUE);
+            match vk {
+                VK_RETURN => report(hwnd, apply_mouse(hwnd, field)),
+                VK_ESCAPE => {
+                    cancel(hwnd);
+                    status(hwnd, "");
+                }
+                // SAFETY: characters to the menu's own edit control.
+                VK_BACK => unsafe {
+                    SendMessageW(edit, WM_CHAR, 0x08, 0);
+                },
+                _ => {
+                    if let Some(c) = typed(vk) {
+                        // SAFETY: as above.
+                        unsafe { SendMessageW(edit, WM_CHAR, usize::from(c), 0) };
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The character a key types into the number editor: a digit (top row or
+/// keypad), a point, a minus.
+fn typed(vk: u16) -> Option<u8> {
+    match vk {
+        0x30..=0x39 => Some(vk as u8),
+        0x60..=0x69 => Some((vk - 0x60) as u8 + b'0'),
+        0xBE | 0x6E => Some(b'.'),
+        0xBD | 0x6D => Some(b'-'),
+        _ => None,
+    }
+}
+
+/// The number editor's text while it is open.
+pub(super) fn editor_text(hwnd: HWND) -> Option<String> {
+    if !matches!(PROMPT.get(), Some(Prompt::Mouse(_))) {
+        return None;
+    }
+    let mut text = [0u16; 25];
+    // SAFETY: writable buffer sized to the edit's text limit plus its terminator.
+    let len = unsafe { GetWindowTextW(item(hwnd, ID_MOUSE_VALUE), text.as_mut_ptr(), text.len() as i32) };
+    Some(String::from_utf16_lossy(&text[..len.max(0) as usize]))
+}
+
+/// What an open prompt waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PromptKind {
+    Key,
+    Number,
+}
+
+pub(super) fn prompt() -> Option<PromptKind> {
+    PROMPT.get().map(|p| match p {
+        Prompt::Key(_) => PromptKind::Key,
+        Prompt::Mouse(_) => PromptKind::Number,
+    })
+}
+
+/// The number editor's text while it is open for the row of `action`.
+pub(super) fn editing(hwnd: HWND, action: Action) -> Option<String> {
+    match (PROMPT.get(), action) {
+        (Some(Prompt::Mouse(open)), Action::Mouse(field)) if open == field => editor_text(hwnd),
+        _ => None,
     }
 }
 
@@ -259,5 +350,44 @@ pub(super) fn message(hwnd: HWND, msg: &MSG) -> bool {
             true
         }
         Prompt::Mouse(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With the overlay the number editor is typed into by sent keys, never
+    /// taking the keyboard focus.
+    #[test]
+    fn the_overlay_types_into_the_number_editor_without_focus() {
+        let hwnd = super::super::create_window_as(Kind::Overlay { tell: false });
+        assert!(!hwnd.is_null());
+        assert!(!key(hwnd, VK_RETURN), "no prompt: the rows take it");
+        show_editor(hwnd, MouseField::Sensitivity, 1.0);
+        let edit = item(hwnd, ID_MOUSE_VALUE);
+        let text = || {
+            let mut buf = [0u16; 32];
+            // SAFETY: a buffer of its length for the menu's own edit control.
+            let len = unsafe { GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32) };
+            String::from_utf16_lossy(&buf[..len as usize])
+        };
+        // SAFETY: plain query.
+        assert_ne!(unsafe { GetFocus() }, edit);
+        for vk in [0x37, 0xBE, 0x65] {
+            assert!(key(hwnd, vk));
+        }
+        assert_eq!(text(), "7.5", "the first character replaces the value shown");
+        assert!(key(hwnd, VK_BACK));
+        assert_eq!(text(), "7.");
+        assert!(key(hwnd, u16::from(b'Q')), "the editor keeps every key");
+        assert_eq!(text(), "7.");
+        assert!(key(hwnd, VK_ESCAPE));
+        assert!(PROMPT.get().is_none());
+        // SAFETY: plain query; then our own window.
+        unsafe {
+            assert_eq!(IsWindowVisible(edit), 0);
+            DestroyWindow(hwnd);
+        }
     }
 }

@@ -205,6 +205,8 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_SAMPLER_ORDER").is_none_or(|v| v != "0"))
 }
 
+victory_core::launch_var!("VICTORY_SAMPLER_FIRST", "1", "Samplers made first: 0 static only, 1 every sampler, 2 also not storing pipelines with a new static sampler");
+
 /// `VICTORY_SAMPLER_FIRST`: 0 (static samplers alone, as before), 1 (the
 /// default: every sampler, made first) or 2 (1, and pipelines with a static
 /// sampler new in this launch are not stored).

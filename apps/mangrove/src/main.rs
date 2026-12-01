@@ -227,6 +227,8 @@ const ID_T_APPLIED: i32 = 138;
 const ID_WARM: i32 = 139;
 const ID_MOTION_BLUR: i32 = 140;
 const ID_BLUR_NOTE: i32 = 141;
+/// "Experimental: skip large copy-back" (off by default).
+const ID_EXP_COPY_BACK: i32 = 142;
 const BLUR_STATUS: &str = "X tested. S: same shader, visuals untested.";
 /// Preset rows (one radio group): Automatic, then one per listed preset file.
 const ID_ROW0: i32 = 150;
@@ -241,6 +243,10 @@ const SETTINGS_FILE: &str = "launcher-settings.txt";
 const RT_TEXT: &str = "Ray-traced lighting\nturns fast copy off";
 const FASTCOPY_TEXT: &str = "Fast copy\nexperimental, faster, known to stretch faces";
 const FASTCOPY_RT_TEXT: &str = "Fast copy\noff: ray-traced lighting keeps the safe copy";
+const EXP_TEXT: &str = "Experimental: skip large copy-back\nfaster on the test PC, can flicker; off by default";
+const EXP_RAM_TEXT: &str = "Experimental: skip large copy-back\noff: needs more than 16 GB of RAM";
+const EXP_RT_TEXT: &str = "Experimental: skip large copy-back\noff: ray-traced lighting keeps the safe copy";
+const EXP_FASTCOPY_TEXT: &str = "Experimental: skip large copy-back\noff: Fast copy is on; use one of the two";
 
 // Layout in 96-dpi units: (x, y, w, h). The banner (art.rs) is the top
 // BANNER_H; the cards start at TOP and sit over its faded lower edge. The
@@ -252,7 +258,7 @@ const TOP: i32 = 110;
 const CARD_GAME: (i32, i32, i32, i32) = (16, TOP, 688, 96);
 const CARD_CONSOLE: (i32, i32, i32, i32) = (16, 216, 208, 108);
 const CARD_PC: (i32, i32, i32, i32) = (236, 216, 468, 108);
-const CARD_PICTURE: (i32, i32, i32, i32) = (16, 334, 688, 156);
+const CARD_PICTURE: (i32, i32, i32, i32) = (16, 334, 688, 174);
 const CARD_PRESET: (i32, i32, i32, i32) = (720, TOP, 320, 454);
 const FIELD_BOX: (i32, i32, i32, i32) = (32, 142, 544, 32);
 const DIVIDER: (i32, i32, i32, i32) = (392, 372, 1, 108);
@@ -270,7 +276,7 @@ const STOP_BOX: (i32, i32, i32, i32) = (PLAY_BOX.0 - 22 - 92, PLAY_BOX.1, 92, 48
 const OPEN_BOX: (i32, i32, i32, i32) = (STOP_BOX.0 - 14 - 152, FOOTER_Y + 30, 152, 26);
 /// Under the Runs line: why PLAY cannot run, or the pipeline note; "Warm up
 /// first" at its right end while the note offers it (the text then narrows).
-const PROBLEM_BOX: (i32, i32, i32, i32) = (16, CARD_PICTURE.1 + CARD_PICTURE.3 + 40, 688, 34);
+const PROBLEM_BOX: (i32, i32, i32, i32) = (16, CARD_PICTURE.1 + CARD_PICTURE.3 + 30, 688, 34);
 const WARM_BOX: (i32, i32, i32, i32) = (PROBLEM_BOX.0 + PROBLEM_BOX.2 - 150, PROBLEM_BOX.1 + 2, 150, 30);
 
 struct Running {
@@ -289,6 +295,10 @@ struct Running {
 /// What PLAY applies on top of the chosen .cmd, from the preset choice.
 struct Effective {
     blur_warning: Option<&'static str>,
+    /// Why the experimental option is off though chosen (rt, Fast copy), if so.
+    exp_refused: Option<&'static str>,
+    /// The experimental option is in effect.
+    exp_on: bool,
     /// The presets applied, in order.
     ids: Vec<String>,
     memory: Memory,
@@ -333,6 +343,8 @@ struct App {
     /// Fast copy as the user chose it (ray-traced lighting unticks the switch
     /// without changing this).
     fastcopy_user: Cell<bool>,
+    /// The experimental option as the user set it (kept while rt or Fast copy greys it).
+    exp_user: Cell<bool>,
     run: RefCell<Option<Running>>,
     last_run: RefCell<Option<PathBuf>>,
     /// Header chip: 0 ready, 1 not ready, 2 running.
@@ -703,7 +715,10 @@ impl App {
         let memory = presets::launcher(used);
         let mut merged = presets::merge(&sources, console);
         let blur_warning = merged.motion_blur(checked(self.hwnd, ID_MOTION_BLUR));
-        Effective { ids, memory, merged, skipped, missing, blur_warning }
+        let want = self.exp_user.get();
+        let exp_refused = merged.skip_copy_back(want, checked(self.hwnd, ID_RT), checked(self.hwnd, ID_FASTCOPY), presets::low_ram(&self.hw, memory));
+        let exp_on = want && exp_refused.is_none();
+        Effective { ids, memory, merged, skipped, missing, blur_warning, exp_refused, exp_on }
     }
 
     /// Read the preset files and my-settings.txt again (they may have been edited).
@@ -843,6 +858,11 @@ impl App {
 
         let c = self.choices();
         let eff = self.effective(c.console);
+        // The experimental option: unticked and locked while low_ram, rt, or Fast copy is on (its choice is kept).
+        let low_ram = presets::low_ram(&self.hw, eff.memory);
+        set_check(h, ID_EXP_COPY_BACK, eff.exp_on);
+        enable(h, ID_EXP_COPY_BACK, eff.exp_refused.is_none() && !low_ram && !running && !c.rt && !c.fastcopy);
+        set_text(h, ID_EXP_COPY_BACK, if low_ram { EXP_RAM_TEXT } else if c.rt { EXP_RT_TEXT } else if c.fastcopy { EXP_FASTCOPY_TEXT } else { EXP_TEXT });
         set_text(h, ID_BLUR_NOTE, eff.blur_warning.unwrap_or(BLUR_STATUS));
         self.show_presets(&eff);
         set_text(h, ID_RUNS, &format!("Runs: {}  + {} settings", c.command_line(), eff.merged.count()));
@@ -858,7 +878,8 @@ impl App {
         let problem = self.problem(&c);
         // Nothing in the way: say so when this lighting has made no pipelines with this cache yet.
         let note = if problem.is_none() && !running { self.pipeline_note(&c) } else { None };
-        set_text(h, ID_PROBLEM, problem.as_deref().or(note.map(|n| n.text)).unwrap_or(""));
+        let exp_hint = if eff.exp_on { Some(presets::EXP_HINT) } else { None };
+        set_text(h, ID_PROBLEM, problem.as_deref().or(note.map(|n| n.text)).or(exp_hint).unwrap_or(""));
         self.show_warm(note.is_some_and(|n| n.warm));
         enable(h, ID_WARM, !running);
         enable(h, ID_PLAY, problem.is_none() && !running);
@@ -990,7 +1011,7 @@ impl App {
         c.fastcopy = self.fastcopy_user.get();
         c.memory = Memory::Normal;
         let preset = self.selected().unwrap_or_else(|| store::AUTO.to_string());
-        let s = store::Saved { game_dir: self.game_dir_field(), choices: c, preset, disable_motion_blur: !checked(self.hwnd, ID_MOTION_BLUR) };
+        let s = store::Saved { game_dir: self.game_dir_field(), choices: c, preset, disable_motion_blur: !checked(self.hwnd, ID_MOTION_BLUR), exp_copy_back: self.exp_user.get() };
         let _ = std::fs::write(self.bvh_runs().join(SETTINGS_FILE), store::to_text(&s));
     }
 
@@ -1016,6 +1037,8 @@ impl App {
         set_check(h, ID_MOTION_BLUR, !s.disable_motion_blur);
         self.fastcopy_user.set(c.fastcopy);
         set_check(h, ID_FASTCOPY, c.fastcopy);
+        self.exp_user.set(s.exp_copy_back);
+        set_check(h, ID_EXP_COPY_BACK, s.exp_copy_back);
     }
 
     fn browse(&self) {
@@ -1248,6 +1271,10 @@ impl App {
                 self.fastcopy_user.set(checked(self.hwnd, ID_FASTCOPY));
                 self.refresh();
             }
+            (ID_EXP_COPY_BACK, BN_CLICKED) => {
+                self.exp_user.set(checked(self.hwnd, ID_EXP_COPY_BACK));
+                self.refresh();
+            }
             (ID_S | ID_X | ID_FG | ID_RT | ID_MOTION_BLUR | ID_UNCAP | ID_30 | ID_ROW0..=ID_ROW_LAST, BN_CLICKED) => self.refresh(),
             (ID_EDIT_MY, BN_CLICKED) => self.edit_my(),
             (ID_OPEN_PRESETS, BN_CLICKED) => self.open_presets(),
@@ -1405,7 +1432,7 @@ impl App {
             ID_STOP => Kind::Danger,
             ID_OPEN => Kind::Ghost,
             ID_BROWSE | ID_EDIT_MY | ID_OPEN_PRESETS | ID_WARM => Kind::Secondary,
-            ID_FG | ID_RT | ID_FASTCOPY | ID_MOTION_BLUR => Kind::Toggle,
+            ID_FG | ID_RT | ID_FASTCOPY | ID_MOTION_BLUR | ID_EXP_COPY_BACK => Kind::Toggle,
             ID_ROW0..=ID_ROW_LAST => Kind::Choice,
             _ => return self.ui.segs.iter().find(|s| s.0 == id).map(|s| Kind::Segment(s.1)),
         })
@@ -1825,15 +1852,16 @@ fn build_controls(l: &Layout, rows: &[String]) -> (i32, i32, i32, i32) {
     l.stat(ID_T_PICTURE, "Picture", 32, py + 10, 100, 18);
     l.toggle(ID_MOTION_BLUR, "Motion blur", 144, py + 1, 196, 30);
     l.stat(ID_BLUR_NOTE, BLUR_STATUS, 350, py + 2, 338, 28);
-    l.toggle(ID_FG, "Frame generation (2x)", 24, py + 30, 352, 40);
-    l.toggle(ID_RT, RT_TEXT, 24, py + 70, 352, 40);
-    l.toggle(ID_FASTCOPY, FASTCOPY_TEXT, 24, py + 110, 352, 40);
+    l.toggle(ID_FG, "Frame generation (2x)", 24, py + 30, 352, 36);
+    l.toggle(ID_RT, RT_TEXT, 24, py + 66, 352, 36);
+    l.toggle(ID_FASTCOPY, FASTCOPY_TEXT, 24, py + 102, 352, 36);
+    l.toggle(ID_EXP_COPY_BACK, EXP_TEXT, 24, py + 138, 352, 36);
     l.stat(ID_L_RATE, "Frame rate", 408, py + 32, 100, 38);
     l.pills(&[(ID_UNCAP, "Uncapped"), (ID_30, "30")], 512, py + 34, 176, 34);
     l.stat(ID_L_UPSCALE, "Upscaling", 408, py + 78, 280, 20);
     l.stat(ID_DLSS, "", 408, py + 100, 280, 50);
 
-    let ry = CARD_PICTURE.1 + CARD_PICTURE.3 + 8;
+    let ry = CARD_PICTURE.1 + CARD_PICTURE.3 + 4;
     l.stat(ID_RUNS, "", 16, ry, 688, 26);
     let (x, y, w, h) = PROBLEM_BOX;
     l.stat(ID_PROBLEM, "", x, y, w, h);
@@ -2031,6 +2059,7 @@ fn main() {
         list_box,
         texts: RefCell::new([None, None, None]),
         fastcopy_user: Cell::new(false),
+        exp_user: Cell::new(false),
         run: RefCell::new(None),
         last_run: RefCell::new(None),
         status: Cell::new(0),

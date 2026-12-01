@@ -85,11 +85,54 @@ pub(crate) fn min_bytes() -> u64 {
     })
 }
 
-/// Whether the switch is on now. Never with hardware ray tracing
-/// (`VICTORY_HW_RT=1`): every shader write is copied back then, as
-/// `crate::memclass::held_off` holds it for `unified_back`.
+/// Whether the switch is on now with our own (stricter) rule: `1`, or the
+/// `alt` half that is on. (`2`, upstream's rule, is [`upstream`].) Never with
+/// ray-traced lighting ([`rt_requested`]).
 pub(crate) fn on() -> bool {
-    crate::perf::WC_NO_BACK.on() && !crate::hwrt::requested()
+    crate::perf::WC_NO_BACK.now() == 1 && !rt_requested()
+}
+
+/// Test only: pretend the launch gave `VICTORY_WC_NO_BACK=2`.
+#[cfg(test)]
+pub(crate) static TEST_UPSTREAM: AtomicBool = AtomicBool::new(false);
+/// Test only: pretend ray-traced lighting was asked for.
+#[cfg(test)]
+pub(crate) static TEST_RT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the launch gave `VICTORY_WC_NO_BACK=2` (read once, as upstream
+/// reads its switch: it cannot be turned on while the title runs).
+pub(crate) fn upstream_launched() -> bool {
+    #[cfg(test)]
+    if TEST_UPSTREAM.load(Relaxed) {
+        return true;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_WC_NO_BACK").is_ok_and(|v| v.trim() == "2"))
+}
+
+/// Whether ray-traced lighting is on, by hardware ray tracing
+/// (`VICTORY_HW_RT=1`) or the title's builder (`VICTORY_BVH_BUILDER=1`):
+/// every shader write is copied back then, under either rule, as
+/// [`crate::memclass::held_off`] holds it for `unified_back`. Asked only with
+/// the switch on; said once.
+fn rt_requested() -> bool {
+    #[cfg(test)]
+    if TEST_RT.load(Relaxed) {
+        return true;
+    }
+    let held = crate::memclass::held_off();
+    if held {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!("wc_no_back does nothing in this run: ray-traced lighting is on"));
+    }
+    held
+}
+
+/// Whether upstream's rule (`VICTORY_WC_NO_BACK=2`) is in force: given at
+/// launch, not turned off since (the menu may set `0`), no ray-traced
+/// lighting. A copy it applies to is decided in `Shadow::wc_upstream_keeps`.
+pub(crate) fn upstream() -> bool {
+    upstream_launched() && crate::perf::WC_NO_BACK.now_text() == "2" && !rt_requested()
 }
 
 /// A copy's state (`Shadow::wc_state`).
@@ -131,20 +174,27 @@ static ANY: AtomicBool = AtomicBool::new(false);
 /// Since the last line: declared ranges left on the card, their bytes;
 /// declared ranges in write-combined copies below the minimum; in copies
 /// refused; runs of dwords the title changed in copies left on the card.
-static LINE: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static LINE: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 const LEFT: usize = 0;
 const LEFT_BYTES: usize = 1;
 const BELOW_MIN: usize = 2;
 const REFUSED_RANGES: usize = 3;
 const TITLE_CHANGED: usize = 4;
+/// Bytes of title memory sent up over a copy upstream's rule left on the card.
+const UP_SENT: usize = 5;
 
 /// Since the start: copies left on the card and their bytes; refused by
 /// [`Refused`]; spoiled by a copy, a texture, the memory going.
-static TOTAL: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+static TOTAL: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
 const COPIES: usize = 0;
 const COPY_BYTES: usize = 1;
 const REFUSED_BY: usize = 2;
 const SPOILED_BY: usize = 6;
+/// Upstream's rule (`2`): copies left on the card, their bytes, and of those
+/// the ones our own rule would have refused, by [`Refused`].
+const UP_COPIES: usize = 9;
+const UP_BYTES: usize = 10;
+const UP_STRICT_REFUSED: usize = 11;
 
 /// Whether any copy left its writes on the card ([`SPANS`]).
 pub(crate) fn any() -> bool {
@@ -168,6 +218,23 @@ pub(crate) fn card_only(shadow: &Arc<Shadow>, id: u64, start: usize, end: usize)
 /// A write-combined copy at least as long as the minimum was refused.
 pub(crate) fn refused(why: Refused) {
     TOTAL[REFUSED_BY + why as usize].fetch_add(1, Relaxed);
+}
+
+/// Upstream's rule left the copy of `bytes` on the card (first time seen);
+/// `strict`: why our own rule would have refused it, if it would.
+pub(crate) fn upstream_copy(bytes: u64, strict: Option<Refused>) {
+    TOTAL[UP_COPIES].fetch_add(1, Relaxed);
+    TOTAL[UP_BYTES].fetch_add(bytes, Relaxed);
+    if let Some(why) = strict {
+        TOTAL[UP_STRICT_REFUSED + why as usize].fetch_add(1, Relaxed);
+    }
+}
+
+/// A refresh sent `bytes` of title memory up over a copy upstream's rule
+/// leaves on the card (the title wrote them, or a first fill): over what
+/// shaders wrote there, if the same pages. Reads by the title are not seen.
+pub(crate) fn upstream_sent(bytes: u64) {
+    LINE[UP_SENT].fetch_add(bytes, Relaxed);
 }
 
 /// A shader write of `bytes` was left on the card.
@@ -239,17 +306,33 @@ pub(crate) fn memory_gone(at: usize, end: usize) {
 /// The frame line, if the switch is on or something was counted (logged
 /// by `crate::host`, whose lines the launchers' log keeps).
 pub(crate) fn line(frames: f64) -> Option<String> {
-    let [left, bytes, below, refused, changed] = LINE.each_ref().map(|n| n.swap(0, Relaxed));
-    if !on() && left + below + refused + changed == 0 {
+    let [left, bytes, below, refused, changed, sent] = LINE.each_ref().map(|n| n.swap(0, Relaxed));
+    if !on() && left + below + refused + changed + sent == 0 {
         return None;
     }
     let t = TOTAL.each_ref().map(|n| n.load(Relaxed));
     let per = |n: u64| n as f64 / frames.max(1.0);
+    let up = if upstream_launched() {
+        format!(
+            "; upstream's rule (2): {} copies left on the card ({} MB), of which our own rule would have refused {} kind / {} \
+             unwatched / {} views / {} shared; {:.2} MB a frame of title memory sent up over them (what the title wrote, or a \
+             first fill); the title's reads of them are not seen",
+            t[UP_COPIES],
+            t[UP_BYTES] >> 20,
+            t[UP_STRICT_REFUSED],
+            t[UP_STRICT_REFUSED + 1],
+            t[UP_STRICT_REFUSED + 2],
+            t[UP_STRICT_REFUSED + 3],
+            per(sent) / 1e6,
+        )
+    } else {
+        String::new()
+    };
     Some(format!(
         "write-combined copies per frame (wc_no_back={}, VICTORY_WC_NO_BACK_MIN_KB={}): {:.1} ranges skipped, {:.1} MB not copied \
          back, {:.1} ranges below MIN_KB copied back, {:.1} ranges refused copied back, {:.1} runs the title changed in them; \
          since the start {} copies left on the card ({} MB), refused {} kind / {} unwatched / {} views / {} shared, \
-         spoiled by {} copies / {} textures / {} memory changes",
+         spoiled by {} copies / {} textures / {} memory changes{up}",
         crate::perf::WC_NO_BACK.now_text(),
         min_bytes() >> 10,
         per(left),

@@ -46,6 +46,10 @@ struct FilePaths {
     test_titles: Vec<PathBuf>,
 }
 
+crate::launch_var!("VICTORY_CACHE_DIR", "", "Where the cache goes (else the config file's, else the default cache folder)");
+crate::launch_var!("VICTORY_DATA_DIR", "", "Where data goes (else the config file's, else the default data folder)");
+crate::launch_var!("VICTORY_GAME_DIR", "", "The game folder (else the config file's)");
+
 impl Config {
     /// Loads configuration from the environment and the config file.
     pub fn load() -> Result<Self> {

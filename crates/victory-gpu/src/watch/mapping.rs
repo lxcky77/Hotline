@@ -20,6 +20,8 @@ pub(crate) fn take_waits() -> (u64, u64) {
 const MAX: usize = 64;
 const CHUNK: usize = 2 << 20;
 
+victory_core::launch_var!("VICTORY_MAPPING_STRIPES", "1", "Stripes of the mapping lock, 1 to 64");
+
 pub fn mapping_stripes() -> usize {
     static N: LazyLock<usize> = LazyLock::new(|| {
         std::env::var("VICTORY_MAPPING_STRIPES")

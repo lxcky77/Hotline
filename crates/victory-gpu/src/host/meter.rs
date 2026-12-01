@@ -518,6 +518,7 @@ impl Meter {
         let [wait_ms, fetch_mb] = [0, 1].map(|i| COPY_BACK_WAIT[i].swap(0, Ordering::Relaxed) as f64 / [1e3, 1e6][i] / frames);
         crate::perf::set_prep(crate::perf::prep::COPY_BACK_WAIT_MS, &[wait_ms, fetch_mb]);
         let dropped = crate::draw::take_dropped() as f64 / frames;
+        modmenu::publish_dropped(dropped);
         let indirect = crate::list::take_indirect() as f64 / frames;
         // Their reasons, taken with them (`VICTORY_DROP_REASONS=1`; else None).
         let drop_reasons = crate::dropwhy::take(frames);
@@ -558,6 +559,9 @@ impl Meter {
         crate::stretchroute::line(frames);
         crate::queue::behind_line(frames);
         crate::streamline::line(frames);
+        if let Some(line) = modmenu::frame::line(frames) {
+            tracing::info!("{line}");
+        }
         card_clock_line(frames, ms);
         #[cfg(feature = "diagnostics")]
         spans::line(frames);

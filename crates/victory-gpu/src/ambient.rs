@@ -214,6 +214,8 @@ pub(crate) fn on() -> bool {
     set() != Set::Off && !crate::pipeline::rays_found()
 }
 
+victory_core::launch_var!("VICTORY_AMBIENT_AIR", "0", "The most the air scatters, as a multiple of the light around (unset or 0: the title's)");
+
 /// The most the air scatters, as a multiple of the light around
 /// (`VICTORY_AMBIENT_AIR=<multiple>`; unset or 0: what the title has).
 fn air() -> f32 {
@@ -243,6 +245,8 @@ pub(crate) fn march() -> f32 {
 fn violet() -> bool {
     crate::toggled!("VICTORY_AMBIENT_VIOLET")
 }
+
+victory_core::launch_var!("VICTORY_AMBIENT_HUE", "", "The title's resolve light keeps only its brightness, in the estimate's colour: 1 the whole picture, right its right half");
 
 /// `VICTORY_AMBIENT_HUE`: the light the title's resolve leaves (without rays, blocks of other
 /// memory: magenta and green on distant foliage, fading with the probes' history) keeps only

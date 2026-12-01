@@ -11,6 +11,8 @@ use windows::core::Interface;
 const BYTES: u64 = 64 << 10;
 const BATCH: usize = 32;
 
+victory_core::launch_var!("VICTORY_TITLE_PREWARM_COUNT", "0", "Title memory blocks prewarmed at launch, at most 3584");
+
 fn count() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {

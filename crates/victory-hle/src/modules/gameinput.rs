@@ -109,8 +109,15 @@ struct KeyState {
 
 const _: () = assert!(size_of::<KeyState>() == 12 && size_of::<PadState>() == 28);
 
+/// What the title's input does while the mod menu is shown
+/// (`VICTORY_MENU_INPUT`).
+#[cfg_attr(not(windows), allow(dead_code))]
+mod menu_gate;
+
 /// Host input, or a fake in tests.
 trait Source: Send {
+    /// The start of a poll, before the pads, keys and buttons are read.
+    fn begin(&mut self) {}
     /// The pad in host slot `slot`, `None` when the slot is empty.
     fn pad(&mut self, slot: usize) -> Option<PadState>;
     /// Keys held down; none while the title's window lacks focus.
@@ -471,6 +478,7 @@ impl Hub {
     fn poll(&self) {
         let (pads, keys, buttons) = {
             let mut source = lock(&self.source);
+            source.begin();
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             (pads, source.keys(), source.mouse_buttons())
         };
@@ -725,12 +733,21 @@ pub(crate) mod cursor {
         }
     }
 
+    /// The interactive mod menu has the title's input
+    /// (`VICTORY_MENU_INPUT`): the pointer is the menu's.
+    pub(crate) static MENU_HOLDS: AtomicBool = AtomicBool::new(false);
+
     /// A click in the title window captures. Buttons held while it is
     /// captured are no shots until they are let go (`host`).
     pub(crate) fn click() {
         // A click in the title's own menus is no wish to lock the cursor.
         #[cfg(windows)]
         if super::native::active() && crate::mousehook::is_menu_or_paused() {
+            return;
+        }
+        // Nor one while the mod menu has the pointer: its close gives the
+        // cursor back.
+        if MENU_HOLDS.load(Ordering::Relaxed) {
             return;
         }
         if !USER_OFF.load(Ordering::Relaxed) {
@@ -746,6 +763,25 @@ pub(crate) mod cursor {
     /// The release key.
     pub(crate) fn toggle() {
         if captured() { release() } else { capture() }
+    }
+
+    /// This cursor, as the menu gate moves it (`super::menu_gate`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) struct Real;
+
+    impl super::menu_gate::Pointer for Real {
+        fn captured(&self) -> bool {
+            captured()
+        }
+        fn capture(&mut self) {
+            capture();
+        }
+        fn release(&mut self) {
+            release();
+        }
+        fn user_off(&self) -> bool {
+            USER_OFF.load(Ordering::Relaxed)
+        }
     }
 }
 
@@ -1491,6 +1527,8 @@ pub(crate) fn module() -> HleModule {
     }
 }
 
+victory_core::launch_var!("VICTORY_KEYS", "", "Scripted keys: ms:key,... pressed after launch (test runs)");
+
 /// Host input: XInput pads, the keyboard while our process has focus.
 #[cfg(windows)]
 mod host {
@@ -1525,6 +1563,7 @@ mod host {
 
     use crate::modules::controls::MOUSE_BUTTONS;
     use super::*;
+    use super::menu_gate::{Clip, Gate, Menu, Step};
 
     /// Asking XInput about an empty slot is slow; look again this often.
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
@@ -1568,12 +1607,10 @@ mod host {
         /// Where scripted mouse motion goes (diagnostics).
         #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
         counts: Arc<Counts>,
-        was_focused: bool,
         /// Whether the last look at the keys had focus: the first one after
         /// focus comes back takes no key pressed while it was away.
         keys_focused: bool,
         was_captured: bool,
-        clipped: bool,
         /// Hotkey edges (native aiming): F9, `[`, `]`, F7.
         f9: bool,
         sens_down: bool,
@@ -1582,8 +1619,33 @@ mod host {
         /// Mouse buttons held when the cursor was captured (the click that
         /// captured it): no shots until let go.
         swallowed: Vec<u8>,
+        /// Focus, cursor, pad, keys and rumble with the mod menu shown
+        /// (`VICTORY_MENU_INPUT`); today's rule without it.
+        gate: Gate,
+        /// This poll's: the menu as seen, the gate's answer, the host pads'
+        /// buttons together.
+        menu: Menu,
+        step: Step,
+        pad_buttons: u32,
         #[cfg(feature = "diagnostics")]
         kbm: kbm::Script,
+    }
+
+    /// The mod menu as its thread says it now (victory-gpu's
+    /// `host::modmenu::input`).
+    fn menu_now() -> Menu {
+        use victory_gpu::modmenu::MenuSeen;
+        match victory_gpu::modmenu::menu_seen() {
+            MenuSeen::Window => Menu::Window,
+            MenuSeen::Hidden => Menu::Hidden,
+            MenuSeen::Passive => Menu::Passive,
+            MenuSeen::Interactive { tell } => Menu::Interactive { tell },
+        }
+    }
+
+    /// Milliseconds on the input's clock.
+    fn now_ms() -> u64 {
+        super::now() / 1000
     }
 
     impl Host {
@@ -1591,34 +1653,36 @@ mod host {
             Host {
                 empty_until: [None; PADS],
                 counts,
-                was_focused: false,
                 keys_focused: false,
                 was_captured: false,
-                clipped: false,
                 f9: false,
                 sens_down: false,
                 sens_up: false,
                 f7: false,
                 swallowed: Vec::new(),
+                gate: Gate::default(),
+                menu: Menu::Window,
+                step: Step::default(),
+                pad_buttons: 0,
                 #[cfg(feature = "diagnostics")]
                 kbm: kbm::Script::from_env(),
             }
         }
 
         /// Captures the cursor when the title window gets focus, frees it
-        /// when it loses it, and holds a captured one inside the window.
-        fn cursor(&mut self, focus: bool) {
+        /// when it loses it, and holds a captured one inside the window;
+        /// with the interactive mod menu, the title reads as without focus
+        /// and the cursor is the menu's until it closes ([`Gate::step`]).
+        fn cursor(&mut self, window_focus: bool, menu: Menu) -> Step {
+            let step = self.gate.step(window_focus, menu, &mut cursor::Real);
+            let focus = step.title_focus;
             cursor::FOCUSED.store(focus, Ordering::Relaxed);
-            if !focus {
-                cursor::release();
-            } else if !self.was_focused && !cursor::USER_OFF.load(Ordering::Relaxed) {
-                cursor::capture();
-            }
-            self.was_focused = focus;
+            cursor::MENU_HOLDS.store(step.neutral, Ordering::Relaxed);
             if focus && super::native::active() {
                 self.native_cursor();
             }
-            if focus && cursor::captured() {
+            let clip = self.gate.clip(&step, cursor::captured());
+            if clip == Clip::Hold {
                 // SAFETY: plain queries on the foreground window, ours.
                 unsafe {
                     let hwnd = GetForegroundWindow();
@@ -1645,14 +1709,14 @@ mod host {
                             bottom: b.y,
                         };
                         ClipCursor(&rect);
-                        self.clipped = true;
+                        self.gate.clipped();
                     }
                 }
-            } else if self.clipped {
+            } else if clip == Clip::Free {
                 // SAFETY: lets go of the clip we set.
                 unsafe { ClipCursor(std::ptr::null()) };
-                self.clipped = false;
             }
+            step
         }
 
     /// Native aiming's cursor: free in the title's menus, map and pause, locked
@@ -1813,6 +1877,37 @@ mod host {
     }
 
     impl Source for Host {
+        /// Focus, the mod menu and the cursor, once a poll; what the menu
+        /// taking or handing back the input brings (rumble, the title told).
+        fn begin(&mut self) {
+            let menu = menu_now();
+            self.menu = menu;
+            let was_captured = cursor::captured();
+            let step = self.cursor(focused(), menu);
+            self.step = step;
+            self.pad_buttons = 0;
+            if step.began {
+                let stopped = self.gate.rumble.hold();
+                for &(slot, low, high) in &stopped {
+                    self.motors(slot, low, high);
+                }
+                tracing::info!(
+                    cursor_was_captured = was_captured,
+                    motors_stopped = stopped.len(),
+                    "mod menu took the title's input: every reading at rest, rumble held, the cursor free"
+                );
+            }
+            if step.ended {
+                for (slot, low, high) in self.gate.rumble.resume() {
+                    self.motors(slot, low, high);
+                }
+                tracing::info!(cursor_captured = cursor::captured(), "mod menu handed the title's input back");
+            }
+            if let Some(constrained) = step.tell {
+                crate::modules::lifecycle::tell_constrained(constrained);
+            }
+        }
+
         fn pad(&mut self, slot: usize) -> Option<PadState> {
             // A background run (`VICTORY_WINDOW=background`) never takes the
             // user's controller: no pad, so the stand-in pad of the keys
@@ -1830,8 +1925,11 @@ mod host {
                 return None;
             }
             self.empty_until[slot] = None;
-            #[allow(unused_mut)]
-            let mut pad = convert(&state.Gamepad);
+            let raw = convert(&state.Gamepad);
+            self.pad_buttons |= raw.buttons;
+            // At rest while the mod menu has the input; a button held from
+            // it is not the title's until let go.
+            let mut pad = self.gate.title_pad(&self.step, raw);
             // The scripted keys (`VICTORY_KEYS`) also press the first
             // pad's buttons, by the stand-in pad's table: with a real pad
             // connected the stand-in is not there, and a title that listens
@@ -1847,8 +1945,8 @@ mod host {
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
-            let focus = focused();
-            self.cursor(focus);
+            let step = self.step;
+            let focus = step.title_focus;
             let mut down = scripted();
             #[cfg(feature = "diagnostics")]
             down.extend(self.kbm.keys(&self.counts));
@@ -1869,8 +1967,20 @@ mod host {
                         state < 0 || (!fresh && state & 1 != 0)
                     })
                     .collect();
-                down.extend(held);
+                // The mod menu's own keys (with the overlay) and keys held
+                // from it are not the title's.
+                down.extend(self.gate.title_keys(held, self.menu != Menu::Window));
+            } else if step.menu_input {
+                // The interactive mod menu reads the keys and the pads.
+                let held: Vec<u8> = (0x08..=0xFE_u8)
+                    .filter(|vk| !(0x10..=0x12).contains(vk))
+                    // SAFETY: plain queries.
+                    .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
+                    .collect();
+                let presses = self.gate.menu_keys_from(now_ms(), &held, self.pad_buttons);
+                victory_gpu::modmenu::menu_keys_from(&presses);
             }
+            self.gate.pads_read(&step, self.pad_buttons);
             down.into_iter()
                 .map(|vk| KeyState {
                     // SAFETY: plain query.
@@ -1908,6 +2018,16 @@ mod host {
         }
 
         fn rumble(&mut self, slot: usize, low: u16, high: u16) {
+            // Held while the mod menu has the input; the latest is sent at
+            // its close.
+            if let Some((low, high)) = self.gate.rumble.ask(slot, low, high) {
+                self.motors(slot, low, high);
+            }
+        }
+    }
+
+    impl Host {
+        fn motors(&mut self, slot: usize, low: u16, high: u16) {
             if victory_core::window::background().is_some() {
                 return;
             }

@@ -276,6 +276,9 @@ pub(crate) struct Shadow {
     /// declared with the switch on, then whether that write stays on the
     /// card (`CARD_ONLY`) or why not.
     wcnb: AtomicU8,
+    /// `wc_no_back=2` (upstream's rule, `crate::wcnoback::upstream`): 0 not
+    /// looked at, 1 not in write-combined memory, 2 is, 3 is and counted.
+    wcnb_up: AtomicU8,
     /// `unified_back` (`crate::memclass`): the memory class of the whole
     /// copy as last looked up, with the records' generation then (above
     /// 8 bits; below: 0 not known, the class + 1, or [`MIXED`]).
@@ -398,6 +401,9 @@ fn resolve_card_limits(
     let max_bytes = max_mb_override.unwrap_or(default_max_mb).saturating_mul(MIB);
     (min_bytes, max_bytes)
 }
+
+victory_core::launch_var!("VICTORY_CARD_BUFFERS_MIN_KB", "", "The smallest title buffer copied to the card's memory, in KiB (unset: scaled by the card's budget)");
+victory_core::launch_var!("VICTORY_CARD_BUFFERS_MB", "", "The most MiB of title buffer copies in the card's memory (unset: scaled by the card's budget, 512 up to 12 GiB, 2048 on 16 GB cards)");
 
 /// The smallest title buffer whose copy goes to the card's memory, and the
 /// most bytes of such copies (their "before" twins not counted: a copy
@@ -560,6 +566,8 @@ fn note_carded(shadow: &Arc<Shadow>) {
 /// times a frame, all on the submitting thread (part of the preparing line's
 /// "for copies in the card's memory", 7 ms a frame in runs CG1/T0).
 static CHANGED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
+
+victory_core::launch_var!("VICTORY_CARD_CHANGED_LIST", "0", "card_dirty takes the changed copies from a list, not a walk over every copy (1; alt in turn)");
 
 /// Whether [`card_dirty`] takes the changed copies from [`CHANGED`]
 /// (`VICTORY_CARD_CHANGED_LIST=1`; `alt`: twenty seconds so, twenty the walk
@@ -1404,6 +1412,8 @@ mod card_tests {
     }
 }
 
+victory_core::launch_var!("VICTORY_RELAY", "2", "The relay: a submission waits only for the flights whose memory it reads (2), for everything in the air (1), or no relay (0)");
+
 /// Whether the copy-back of what shaders wrote runs on a thread of its own,
 /// beside the submitting thread and outside the submission lock
 /// (`VICTORY_RELAY=1` or `2`; off by default; not with kept snapshots,
@@ -1867,6 +1877,8 @@ fn pooled(n: usize) -> Vec<u8> {
     v
 }
 
+victory_core::launch_var!("VICTORY_SNAPSHOT_POOL", "1024", "Snapshot buffers kept");
+
 /// How many snapshot buffers are kept (`VICTORY_SNAPSHOT_POOL`; `8`: as
 /// before).
 ///
@@ -2143,6 +2155,8 @@ unsafe fn copy_wide(src: *const u8, dst: *mut u8, len: usize) {
     });
 }
 
+victory_core::launch_var!("VICTORY_WIDE_BACK", "1", "A submission's snapshots taken together just before it goes to the card, and its compares run together after it, on a few kept threads (0: off)");
+
 /// Whether the snapshots of a submission's shader-written ranges, and the
 /// compare that finds what the shaders wrote, run on several threads
 /// across ranges (`VICTORY_WIDE_BACK=1`; off by default).
@@ -2203,6 +2217,8 @@ pub(crate) fn spin_for(most: u64, there: impl Fn() -> bool) {
     }
 }
 
+victory_core::launch_var!("VICTORY_WAIT_SPIN", "0", "Microseconds a thread that spread work over helpers waits awake for the last of it, at most 2000");
+
 /// `VICTORY_WAIT_SPIN=<microseconds>` (0, the default: not at all): how long
 /// the thread that spread work over helpers ([`wide`], `crate::land`'s
 /// pools) waits awake for the last of it before it sleeps.
@@ -2237,6 +2253,8 @@ fn parse_wide_threads(raw: Option<&str>, available: usize) -> usize {
     }
     (available / 4).clamp(2, 8)
 }
+
+victory_core::launch_var!("VICTORY_WIDE_THREADS", "", "Kept helper threads for wide work (unset: by the CPU)");
 
 fn wide_threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -2420,6 +2438,8 @@ pub(crate) fn wide_each(n: usize, work: impl Fn(usize) + Send + Sync + 'static) 
         .collect();
     wide(jobs);
 }
+
+victory_core::launch_var!("VICTORY_WIDE_CHUNK", "1", "Refreshes of copies handed to the kept threads this many at a time, 1 to 256");
 
 // Refresh scheduling from trustno1 #126.
 /// `VICTORY_WIDE_CHUNK=<n>` (1, the default: as before): a submission's
@@ -2736,6 +2756,8 @@ pub(crate) fn find_all(work: &[(Arc<Shadow>, usize, usize)]) -> Vec<Vec<(usize, 
         .collect();
     find_pieces(scans)
 }
+
+victory_core::launch_var!("VICTORY_CPU2_DIFFER", "1", "Pieces compared with the wide compare (0: the slice compare)");
 
 /// Whether [`find_pieces`] compares a piece with [`crate::safecopy::differ`]
 /// (on unless `VICTORY_CPU2_DIFFER=0`; AVZ PR #376 measured a 64 KiB equal
@@ -4937,6 +4959,7 @@ impl Shadow {
             ahead: Default::default(),
             lazy: std::sync::atomic::AtomicUsize::new(0),
             wcnb: AtomicU8::new(crate::wcnoback::UNKNOWN),
+            wcnb_up: AtomicU8::new(0),
             ucls: AtomicU64::new(0),
             ub_left: AtomicBool::new(false),
         }
@@ -4985,11 +5008,60 @@ impl Shadow {
         // `wc_no_back`: big write-combined title buffers keep what shaders
         // write on the card (`crate::wcnoback`): nothing declared, so no
         // hashes, compare, fetch or landing in title memory.
-        if self.wc_keeps() {
+        if self.wc_keeps() || self.wc_upstream_keeps() {
             crate::wcnoback::left(len);
             return;
         }
         list.defer_gpu_write(self, address as usize, len as usize);
+    }
+
+    /// `wc_no_back=2`: upstream's test (trustno1-coder/VIctory-NVIDIA
+    /// `Shadow::gpu_writes`): the copy is in the card's memory, at least
+    /// `VICTORY_WC_NO_BACK_MIN_KB` long and whole in write-combined title
+    /// memory (found once, kept), and no hardware ray tracing
+    /// ([`crate::wcnoback::upstream`]). Nothing else is asked: windows,
+    /// views of physical pages, shared copies, unwatched memory and lazy
+    /// copies are left on the card too, no `keep_stores`, no spoiling.
+    fn wc_upstream_keeps(self: &Arc<Self>) -> bool {
+        if !crate::wcnoback::upstream_launched() || !crate::wcnoback::upstream() {
+            return false;
+        }
+        if self.card.is_none() || self.len < crate::wcnoback::min_bytes() {
+            return false;
+        }
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        let seen = match self.wcnb_up.load(Ordering::Relaxed) {
+            0 => {
+                let wc = crate::wcnoback::write_combined(start, end);
+                let _ = self.wcnb_up.compare_exchange(0, if wc { 2 } else { 1 }, Ordering::Relaxed, Ordering::Relaxed);
+                self.wcnb_up.load(Ordering::Relaxed)
+            }
+            s => s,
+        };
+        if seen < 2 {
+            return false;
+        }
+        if seen == 2 && self.wcnb_up.compare_exchange(2, 3, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            crate::wcnoback::upstream_copy(self.len, self.wc_strict_refusal());
+        }
+        true
+    }
+
+    /// Why `wc_no_back=1`'s rule would refuse this copy (counting only,
+    /// nothing is changed): `None` where it would keep it or cannot tell yet.
+    fn wc_strict_refusal(&self) -> Option<crate::wcnoback::Refused> {
+        use crate::wcnoback::Refused;
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        if self.window || self.mapped || self.place.is_some() {
+            return Some(Refused::Kind);
+        }
+        match self.watched.load(Ordering::Relaxed) {
+            0 => None,
+            NOT_WATCHED => Some(Refused::Unwatched),
+            _ if crate::inplace::shown_bytes(start, end - start).is_some() => Some(Refused::Views),
+            _ if self.lazy.load(Ordering::Relaxed) >= 2 => Some(Refused::Shared),
+            _ => others_hold(self.id, start, end).unwrap_or(false).then_some(Refused::Shared),
+        }
     }
 
     /// Whether a shader write declared now stays on the card (`wc_no_back`
@@ -6639,6 +6711,9 @@ impl Shadow {
 
     /// [`Shadow::take`] of what is not ahead.
     fn take_now(&self, from: usize, to: usize, known: bool) -> usize {
+        if self.wcnb_up.load(Ordering::Relaxed) == 3 {
+            crate::wcnoback::upstream_sent((to - from) as u64);
+        }
         thread_local! {
             /// A page of title memory, as read.
             static TITLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -7161,9 +7236,16 @@ impl Shadow {
     /// A copy at `data` of title memory `[start, start + len)`, with a card
     /// side if `card`. It is never let go: there is no buffer to release.
     pub(crate) fn unbacked(start: u64, data: *mut u8, len: u64, card: bool) -> Arc<Shadow> {
+        Shadow::unbacked_kind(start, data, len, card, false, false)
+    }
+
+    /// [`Shadow::unbacked`] that is a window or mapped.
+    pub(crate) fn unbacked_kind(start: u64, data: *mut u8, len: u64, card: bool, window: bool, mapped: bool) -> Arc<Shadow> {
         // SAFETY: an interface pointer nothing calls.
         let none = || unsafe { std::mem::transmute::<usize, ID3D12Resource>(8) };
         let mut shadow = Shadow::new(none(), data, 0, start, len);
+        shadow.window = window;
+        shadow.mapped = mapped;
         if card {
             shadow.card = Some(Card {
                 staging: none(),
@@ -10542,6 +10624,9 @@ mod wc_no_back_tests {
 
     const MIB: usize = 1 << 20;
 
+    /// These tests set the process-wide switches: one at a time.
+    pub(super) static WC_TEST: Mutex<()> = Mutex::new(());
+
     /// Write-watched private memory of our own (as the title's reservations
     /// are), never freed.
     fn memory(len: usize) -> usize {
@@ -10568,6 +10653,7 @@ mod wc_no_back_tests {
     /// before; with the switch off none is looked at.
     #[test]
     fn wc_no_back_keeps_only_big_write_combined_card_copies() {
+        let _only = WC_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let wc = memory(4 * MIB);
         crate::wcnoback::title_memory_write_combined(wc, 4 * MIB);
         let plain = memory(2 * MIB);
@@ -10629,6 +10715,7 @@ mod wc_no_back_tests {
     /// (not left on the card, no `send_changed`) sends the page whole.
     #[test]
     fn a_copy_left_on_the_card_sends_only_what_the_title_changed() {
+        let _only = WC_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let wc = memory(2 * MIB);
         crate::wcnoback::title_memory_write_combined(wc, 2 * MIB);
         let plain = memory(2 * MIB);
@@ -10652,6 +10739,111 @@ mod wc_no_back_tests {
                 assert_eq!(dirty, vec![(0, PAGE)], "as before: the page goes up whole");
             }
         }
+        crate::wcnoback::forget_all_spans();
+    }
+
+    /// What upstream's `gpu_writes` asks, as its own test reads: a copy in the
+    /// card's memory, at least the minimum long, whole in write-combined
+    /// memory, no hardware ray tracing (its `wc_no_back()` includes that).
+    fn upstream_oracle(card: bool, len: usize, wc: bool, rt: bool) -> bool {
+        !rt && card && len as u64 >= crate::wcnoback::min_bytes() && wc
+    }
+
+    /// `VICTORY_WC_NO_BACK=2` skips exactly the copies upstream's test
+    /// takes, whatever our own rule refuses (windows, mapped, unwatched,
+    /// shared); the control (a table row with ray tracing on) must skip none;
+    /// `0` and `1` never take the upstream path.
+    #[test]
+    fn wc_no_back_2_skips_what_upstream_skips() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let _only = WC_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let wc = memory(8 * MIB);
+        crate::wcnoback::title_memory_write_combined(wc, 6 * MIB);
+        let plain = memory(2 * MIB);
+        // (name, copy, in write-combined memory)
+        let mk = |at: usize, len: usize, card: bool, window: bool, mapped: bool| {
+            let c = Shadow::unbacked_kind(at as u64, memory(len) as *mut u8, len as u64, card, window, mapped);
+            c.watched.store(1, Relaxed);
+            c
+        };
+        let mut table: Vec<(&str, Arc<Shadow>, bool)> = vec![
+            ("big card copy", mk(wc, 2 * MIB, true, false, false), true),
+            ("exactly the minimum", mk(wc + 2 * MIB, MIB, true, false, false), true),
+            ("a page under the minimum", mk(wc + 3 * MIB, MIB - 4096, true, false, false), true),
+            ("small", mk(wc + 4 * MIB, 64 << 10, true, false, false), true),
+            ("in the PC's memory", mk(wc + 4 * MIB + (64 << 10), 2 * MIB, false, false, false), true),
+            ("not write-combined", mk(plain, 2 * MIB, true, false, false), false),
+            ("past the region's end", mk(wc + 5 * MIB, 2 * MIB, true, false, false), false),
+            ("window (ours refuses)", mk(wc, 2 * MIB, true, true, false), true),
+            ("mapped (ours refuses)", mk(wc, 2 * MIB, true, false, true), true),
+        ];
+        let unwatched = mk(wc, 2 * MIB, true, false, false);
+        unwatched.watched.store(NOT_WATCHED, Relaxed);
+        table.push(("unwatched (ours refuses)", unwatched, true));
+        let shared = mk(wc, 2 * MIB, true, false, false);
+        shared.lazy.store(2, Relaxed);
+        table.push(("lazy / shared (ours refuses)", shared, true));
+
+        crate::wcnoback::TEST_UPSTREAM.store(true, Relaxed);
+        for (rt, value) in [(false, "0"), (false, "1"), (false, "2"), (true, "2")] {
+            crate::wcnoback::TEST_RT.store(rt, Relaxed);
+            crate::perf::WC_NO_BACK.set(value).unwrap();
+            for (name, copy, in_wc) in &table {
+                let want = value == "2" && upstream_oracle(copy.card.is_some(), copy.len as usize, *in_wc, rt);
+                assert_eq!(copy.wc_upstream_keeps(), want, "{name}: value {value}, ray tracing {rt}");
+                assert!(!copy.stores_kept(), "{name}: upstream's rule sends whole pages (no keep_stores)");
+                assert_eq!(copy.wcnb.load(Relaxed), UNKNOWN, "{name}: our own rule's state is not touched");
+                // Our own rule is not asked while 2 is the value.
+                if value != "1" {
+                    assert!(!copy.wc_keeps(), "{name}: wc_keeps is value 1's");
+                }
+            }
+        }
+        // The positive control of the ray-tracing row: without it, the big copy skips.
+        crate::wcnoback::TEST_RT.store(false, Relaxed);
+        assert!(table[0].1.wc_upstream_keeps(), "control: no ray tracing, it skips");
+        // Ours stays as it was under 1: it refuses what upstream's takes.
+        crate::perf::WC_NO_BACK.set("1").unwrap();
+        assert!(!table[0].1.wc_upstream_keeps(), "value 1: the upstream path is off");
+        let window = &table[7].1;
+        assert!(window.wc_strict_refusal().is_some(), "ours refuses a window");
+        assert!(table[10].1.wc_strict_refusal().is_some(), "ours refuses a shared copy");
+        assert!(table[9].1.wc_strict_refusal().is_some(), "ours refuses an unwatched one");
+        assert!(table[0].1.wc_strict_refusal().is_none(), "ours takes the plain one");
+        // Launch-only: a live 2 is refused unless the launch gave it.
+        crate::wcnoback::TEST_UPSTREAM.store(false, Relaxed);
+        if !crate::wcnoback::upstream_launched() {
+            assert!(crate::perf::WC_NO_BACK.set("2").is_err());
+        }
+        crate::perf::WC_NO_BACK.set("0").unwrap();
+        crate::wcnoback::forget_all_spans();
+    }
+
+    /// Ray-traced lighting (`memclass::held_off`: hardware ray tracing or the
+    /// title's builder) turns both rules off, and the stricter rule is on at
+    /// `1` only: `2` never takes its path.
+    #[test]
+    fn wc_no_back_does_nothing_under_ray_traced_lighting() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let _only = WC_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let wc = memory(2 * MIB);
+        crate::wcnoback::title_memory_write_combined(wc, 2 * MIB);
+        let copy = Shadow::unbacked(wc as u64, memory(2 * MIB) as *mut u8, 2 * MIB as u64, true);
+        copy.watched.store(1, Relaxed);
+        crate::wcnoback::TEST_UPSTREAM.store(true, Relaxed);
+        for (value, strict, upstream) in [("0", false, false), ("1", true, false), ("2", false, true)] {
+            crate::perf::WC_NO_BACK.set(value).unwrap();
+            crate::memclass::HELD_OFF_HERE.set(Some(true));
+            assert!(!crate::wcnoback::on() && !crate::wcnoback::upstream(), "{value}: held off");
+            assert!(!copy.wc_keeps() && !copy.wc_upstream_keeps(), "{value}: held off, every write is copied back");
+            assert_eq!((copy.wcnb.load(Relaxed), copy.wcnb_up.load(Relaxed)), (UNKNOWN, 0), "{value}: nothing looked at");
+            crate::memclass::HELD_OFF_HERE.set(Some(false));
+            assert_eq!((crate::wcnoback::on(), crate::wcnoback::upstream()), (strict, upstream), "{value}: not held off");
+        }
+        assert!(copy.wc_upstream_keeps(), "control: not held off, 2 leaves it on the card");
+        crate::memclass::HELD_OFF_HERE.set(None);
+        crate::wcnoback::TEST_UPSTREAM.store(false, Relaxed);
+        crate::perf::WC_NO_BACK.set("0").unwrap();
         crate::wcnoback::forget_all_spans();
     }
 }
@@ -10740,6 +10932,7 @@ mod unified_back_tests {
     /// returns before `wc_no_back` is asked: its state stays untouched.
     #[test]
     fn off_looks_at_nothing_and_on_it_owns_the_decision() {
+        let _only = wc_no_back_tests::WC_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let at = title();
         defaults();
         let wc = at + REGION;

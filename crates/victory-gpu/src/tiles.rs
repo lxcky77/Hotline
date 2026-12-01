@@ -71,6 +71,8 @@ const HEAP_TILES: u32 = 1024;
 /// no heap could be had); uploads recorded again for such a level.
 pub(crate) static STATS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
 
+victory_core::launch_var!("VICTORY_LEVELS_ON_DEMAND", "0", "Host copies of title textures take the card's memory level by level, as they are used (1; tiled resources tier 2)");
+
 /// Whether textures are made this way: the switch
 /// (`VICTORY_LEVELS_ON_DEMAND=1`; off by default), and a card that reads
 /// zeros from, and drops writes to, levels without memory (tiled resources

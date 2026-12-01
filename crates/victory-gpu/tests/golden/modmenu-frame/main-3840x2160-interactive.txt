@@ -1,0 +1,195 @@
+size 3840x2160 quarters 8 panel [96, 96, 1616, 1448]
+Rect { r: [100, 100, 1612, 1444], color: Rgba(9, 7, 20, 230) }
+Art { spot: Spot { x: 0, y: 0, w: 1512, h: 104 }, x: 100, y: 100 }
+Art { spot: Spot { x: 0, y: 104, w: 64, h: 64 }, x: 128, y: 120 }
+Text { face: Title, track: 0.4, x: 216.0, baseline: 170, color: Rgba(255, 245, 248, 255), text: "HOTLINE", room: [216, 816] }
+Rect { r: [424, 123, 594, 181], color: Rgba(20, 13, 41, 217) }
+Rect { r: [424, 123, 594, 125], color: Rgba(71, 51, 115, 255) }
+Rect { r: [424, 179, 594, 181], color: Rgba(71, 51, 115, 255) }
+Rect { r: [424, 125, 426, 179], color: Rgba(71, 51, 115, 255) }
+Rect { r: [592, 125, 594, 179], color: Rgba(71, 51, 115, 255) }
+Text { face: Crumb, track: 0.0, x: 443.54803, baseline: 166, color: Rgba(255, 245, 248, 255), text: "Graphics", room: [444, 575] }
+Rect { r: [100, 204, 1612, 268], color: Rgba(20, 13, 41, 240) }
+Rect { r: [100, 204, 1612, 206], color: Rgba(45, 31, 78, 255) }
+Rect { r: [100, 266, 1612, 268], color: Rgba(45, 31, 78, 255) }
+Text { face: Mono, track: 0.0, x: 128.0, baseline: 247, color: Rgba(255, 245, 248, 255), text: "118", room: [128, 1584] }
+Text { face: Mono, track: 0.0, x: 184.25, baseline: 247, color: Rgba(201, 193, 232, 255), text: " fps shown / ", room: [184, 1584] }
+Text { face: Mono, track: 0.0, x: 428.0, baseline: 247, color: Rgba(255, 245, 248, 255), text: "59", room: [428, 1584] }
+Text { face: Mono, track: 0.0, x: 465.5, baseline: 247, color: Rgba(201, 193, 232, 255), text: " rendered", room: [466, 1584] }
+Text { face: Mono, track: 0.0, x: 662.25, baseline: 247, color: Rgba(255, 245, 248, 255), text: "16.9", room: [662, 1584] }
+Text { face: Mono, track: 0.0, x: 737.25, baseline: 247, color: Rgba(201, 193, 232, 255), text: " ms", room: [737, 1584] }
+Text { face: Mono, track: 0.0, x: 821.5, baseline: 247, color: Rgba(201, 193, 232, 255), text: "prep ", room: [822, 1584] }
+Text { face: Mono, track: 0.0, x: 915.25, baseline: 247, color: Rgba(255, 245, 248, 255), text: "2.1", room: [915, 1584] }
+Text { face: Mono, track: 0.0, x: 999.5, baseline: 247, color: Rgba(201, 193, 232, 255), text: "GPU wait ", room: [1000, 1584] }
+Text { face: Mono, track: 0.0, x: 1168.25, baseline: 247, color: Rgba(255, 245, 248, 255), text: "0.3", room: [1168, 1584] }
+Text { face: Mono, track: 0.0, x: 1252.5, baseline: 247, color: Rgba(201, 193, 232, 255), text: "VRAM ", room: [1253, 1584] }
+Text { face: Mono, track: 0.0, x: 1346.25, baseline: 247, color: Rgba(255, 245, 248, 255), text: "9.2/13.7 GB", room: [1346, 1584] }
+Rect { r: [100, 268, 564, 1148], color: Rgba(20, 13, 41, 240) }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 324, color: Rgba(201, 193, 232, 255), text: "Favourites", room: [136, 454] }
+Text { face: Tiny, track: 0.0, x: 517.8281, baseline: 319, color: Rgba(201, 193, 232, 255), text: "2", room: [462, 534] }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 404, color: Rgba(201, 193, 232, 255), text: "Changed", room: [136, 454] }
+Text { face: Tiny, track: 0.0, x: 517.8281, baseline: 399, color: Rgba(201, 193, 232, 255), text: "3", room: [462, 534] }
+Rect { r: [100, 428, 562, 430], color: Rgba(45, 31, 78, 255) }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 485, color: Rgba(201, 193, 232, 255), text: "Presets", room: [136, 454] }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 564, color: Rgba(201, 193, 232, 255), text: "Game", room: [136, 454] }
+Rect { r: [100, 588, 562, 668], color: Rgba(27, 18, 54, 255) }
+Rect { r: [100, 588, 108, 668], color: Rgba(255, 42, 133, 255) }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 644, color: Rgba(255, 245, 248, 255), text: "Graphics", room: [136, 454] }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 724, color: Rgba(201, 193, 232, 255), text: "Performance", room: [136, 454] }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 804, color: Rgba(201, 193, 232, 255), text: "Controls", room: [136, 454] }
+Text { face: Label, track: 0.0, x: 136.0, baseline: 884, color: Rgba(201, 193, 232, 255), text: "Dev", room: [136, 454] }
+Rect { r: [100, 964, 562, 966], color: Rgba(45, 31, 78, 255) }
+Rect { r: [128, 994, 144, 1010], color: Rgba(255, 42, 133, 255) }
+Text { face: Tiny, track: 0.0, x: 160.0, baseline: 1014, color: Rgba(201, 193, 232, 255), text: "changed since launch", room: [160, 546] }
+Icon { icon: Warn, x: 128, y: 1032, color: Rgba(255, 140, 66, 255) }
+Icon { icon: WarnMark, x: 128, y: 1032, color: Rgba(9, 7, 20, 255) }
+Text { face: Tiny, track: 0.0, x: 176.0, baseline: 1060, color: Rgba(201, 193, 232, 255), text: "experimental value", room: [176, 546] }
+Rect { r: [128, 1078, 290, 1080], color: Rgba(201, 193, 232, 255) }
+Rect { r: [128, 1122, 290, 1124], color: Rgba(201, 193, 232, 255) }
+Rect { r: [128, 1080, 130, 1122], color: Rgba(201, 193, 232, 255) }
+Rect { r: [288, 1080, 290, 1122], color: Rgba(201, 193, 232, 255) }
+Text { face: Caps, track: 1.6, x: 142.0, baseline: 1113, color: Rgba(201, 193, 232, 255), text: "RESTART", room: [142, 290] }
+Text { face: Tiny, track: 0.0, x: 305.66095, baseline: 1113, color: Rgba(201, 193, 232, 255), text: "needs a relaunch", room: [306, 546] }
+Rect { r: [562, 268, 564, 1148], color: Rgba(45, 31, 78, 255) }
+Rect { r: [564, 346, 1612, 348], color: Rgba(45, 31, 78, 255) }
+Text { face: Mono, track: 0.0, x: 1471.5, baseline: 318, color: Rgba(201, 193, 232, 255), text: "5 / 11", room: [1304, 1584] }
+Text { face: PaneTitle, track: 0.0, x: 600.0, baseline: 324, color: Rgba(255, 245, 248, 255), text: "Graphics", room: [600, 1452] }
+Rect { r: [564, 348, 1612, 428], color: Rgba(20, 13, 41, 166) }
+Rect { r: [564, 426, 1612, 428], color: Rgba(45, 31, 78, 255) }
+Text { face: Caps, track: 2.6, x: 600.0, baseline: 398, color: Rgba(201, 193, 232, 255), text: "FRAME GENERATION", room: [600, 1568] }
+Text { face: Label, track: 0.0, x: 1276.5313, baseline: 485, color: Rgba(141, 130, 176, 255), text: "not ready (m…", room: [1260, 1532] }
+Icon { icon: Lock, x: 1229, y: 452, color: Rgba(141, 130, 176, 255) }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 485, color: Rgba(141, 130, 176, 255), text: "Frame generation", room: [600, 1169] }
+Text { face: Label, track: 0.0, x: 1271.375, baseline: 565, color: Rgba(141, 130, 176, 255), text: "not running (…", room: [1260, 1532] }
+Icon { icon: Lock, x: 1223, y: 532, color: Rgba(141, 130, 176, 255) }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 565, color: Rgba(141, 130, 176, 255), text: "DLSS mode", room: [600, 1163] }
+Rect { r: [564, 588, 1612, 668], color: Rgba(20, 13, 41, 166) }
+Rect { r: [564, 666, 1612, 668], color: Rgba(45, 31, 78, 255) }
+Text { face: Caps, track: 2.6, x: 600.0, baseline: 638, color: Rgba(201, 193, 232, 255), text: "LIGHTING", room: [600, 1568] }
+Rect { r: [564, 668, 1612, 748], color: Rgba(255, 42, 133, 255) }
+Rect { r: [574, 700, 590, 716], color: Rgba(9, 7, 20, 255) }
+Text { face: Label, track: 0.0, x: 1479.207, baseline: 725, color: Rgba(9, 7, 20, 255), text: "On", room: [1472, 1532] }
+Rect { r: [1380, 686, 1460, 730], color: Rgba(9, 7, 20, 255) }
+Rect { r: [1426, 696, 1450, 720], color: Rgba(255, 42, 133, 255) }
+Icon { icon: ChevLeft, x: 1340, y: 692, color: Rgba(9, 7, 20, 255) }
+Icon { icon: ChevRight, x: 1540, y: 692, color: Rgba(9, 7, 20, 255) }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 725, color: Rgba(9, 7, 20, 255), text: "Ambient stand-in", room: [600, 1320] }
+Text { face: Label, track: 0.0, x: 1464.5977, baseline: 805, color: Rgba(255, 245, 248, 255), text: "title", room: [1212, 1532] }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 805, color: Rgba(255, 245, 248, 255), text: "Reflection misses", room: [600, 1227] }
+Rect { r: [919, 765, 1080, 767], color: Rgba(201, 193, 232, 255) }
+Rect { r: [919, 809, 1080, 811], color: Rgba(201, 193, 232, 255) }
+Rect { r: [919, 767, 921, 809], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1078, 767, 1080, 809], color: Rgba(201, 193, 232, 255) }
+Text { face: Caps, track: 1.6, x: 932.6953, baseline: 800, color: Rgba(201, 193, 232, 255), text: "RESTART", room: [933, 1080] }
+Text { face: Label, track: 0.0, x: 1476.8047, baseline: 885, color: Rgba(255, 245, 248, 255), text: "Off", room: [1472, 1532] }
+Rect { r: [1380, 846, 1460, 850], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1380, 886, 1460, 890], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1380, 850, 1384, 886], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1456, 850, 1460, 886], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1390, 856, 1414, 880], color: Rgba(201, 193, 232, 255) }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 885, color: Rgba(255, 245, 248, 255), text: "Ray node tests return no hit", room: [600, 1320] }
+Rect { r: [564, 908, 1612, 988], color: Rgba(20, 13, 41, 166) }
+Rect { r: [564, 986, 1612, 988], color: Rgba(45, 31, 78, 255) }
+Text { face: Caps, track: 2.6, x: 600.0, baseline: 958, color: Rgba(201, 193, 232, 255), text: "SHADOWS AND WATER", room: [600, 1568] }
+Text { face: Label, track: 0.0, x: 1476.8047, baseline: 1045, color: Rgba(255, 245, 248, 255), text: "Off", room: [1472, 1532] }
+Rect { r: [1380, 1006, 1460, 1010], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1380, 1046, 1460, 1050], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1380, 1010, 1384, 1046], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1456, 1010, 1460, 1046], color: Rgba(201, 193, 232, 255) }
+Rect { r: [1390, 1016, 1414, 1040], color: Rgba(201, 193, 232, 255) }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 1045, color: Rgba(255, 245, 248, 255), text: "Skip alpha cascade shadows", room: [600, 1320] }
+Text { face: Label, track: 0.0, x: 1479.207, baseline: 1125, color: Rgba(255, 245, 248, 255), text: "On", room: [1472, 1532] }
+Rect { r: [1380, 1086, 1460, 1130], color: Rgba(255, 42, 133, 255) }
+Rect { r: [1426, 1096, 1450, 1120], color: Rgba(9, 7, 20, 255) }
+Text { face: Label, track: 0.0, x: 600.0, baseline: 1125, color: Rgba(255, 245, 248, 255), text: "Black water in-scatter (s1+80)", room: [600, 1272] }
+Icon { icon: Star, x: 1131, y: 1092, color: Rgba(255, 42, 133, 255) }
+Rect { r: [1594, 348, 1606, 1076], color: Rgba(201, 193, 232, 255) }
+Rect { r: [100, 1148, 1612, 1300], color: Rgba(20, 13, 41, 240) }
+Rect { r: [100, 1148, 1612, 1150], color: Rgba(45, 31, 78, 255) }
+Text { face: DetailTitle, track: 0.0, x: 132.0, baseline: 1201, color: Rgba(255, 245, 248, 255), text: "Ambient stand-in", room: [132, 1580] }
+Text { face: Small, track: 0.0, x: 132.0, baseline: 1249, color: Rgba(201, 193, 232, 255), text: "default Off · applies live · changed: R resets", room: [132, 1580] }
+Rect { r: [100, 1300, 1612, 1444], color: Rgba(20, 13, 41, 240) }
+Rect { r: [100, 1300, 1612, 1302], color: Rgba(45, 31, 78, 255) }
+Text { face: Tiny, track: 0.0, x: 1416.1289, baseline: 1417, color: Rgba(201, 193, 232, 255), text: "build golden", room: [856, 1584] }
+Rect { r: [1228, 1381, 1296, 1429], color: Rgba(35, 23, 66, 255) }
+Rect { r: [1228, 1381, 1296, 1383], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1228, 1427, 1296, 1429], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1228, 1383, 1230, 1427], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1294, 1383, 1296, 1427], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1228, 1423, 1296, 1429], color: Rgba(71, 51, 115, 255) }
+Text { face: Key, track: 0.0, x: 1241.7734, baseline: 1415, color: Rgba(255, 245, 248, 255), text: "Esc", room: [1242, 1284] }
+Text { face: Small, track: 0.0, x: 1307.5039, baseline: 1419, color: Rgba(201, 193, 232, 255), text: "Close", room: [1308, 1584] }
+Rect { r: [128, 1317, 180, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [128, 1317, 180, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [128, 1363, 180, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [128, 1319, 130, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [178, 1319, 180, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [128, 1359, 180, 1365], color: Rgba(71, 51, 115, 255) }
+Icon { icon: Up, x: 140, y: 1325, color: Rgba(255, 245, 248, 255) }
+Rect { r: [192, 1317, 244, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [192, 1317, 244, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [192, 1363, 244, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [192, 1319, 194, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [242, 1319, 244, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [192, 1359, 244, 1365], color: Rgba(71, 51, 115, 255) }
+Icon { icon: Down, x: 204, y: 1325, color: Rgba(255, 245, 248, 255) }
+Text { face: Small, track: 0.0, x: 256.0, baseline: 1355, color: Rgba(201, 193, 232, 255), text: "Move", room: [256, 1584] }
+Rect { r: [368, 1317, 420, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [368, 1317, 420, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [368, 1363, 420, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [368, 1319, 370, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [418, 1319, 420, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [368, 1359, 420, 1365], color: Rgba(71, 51, 115, 255) }
+Icon { icon: Left, x: 380, y: 1325, color: Rgba(255, 245, 248, 255) }
+Rect { r: [432, 1317, 484, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [432, 1317, 484, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [432, 1363, 484, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [432, 1319, 434, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [482, 1319, 484, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [432, 1359, 484, 1365], color: Rgba(71, 51, 115, 255) }
+Icon { icon: Right, x: 444, y: 1325, color: Rgba(255, 245, 248, 255) }
+Text { face: Small, track: 0.0, x: 495.54688, baseline: 1355, color: Rgba(201, 193, 232, 255), text: "Change", room: [496, 1584] }
+Rect { r: [635, 1317, 730, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [635, 1317, 730, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [635, 1363, 730, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [635, 1319, 637, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [728, 1319, 730, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [635, 1359, 730, 1365], color: Rgba(71, 51, 115, 255) }
+Text { face: Key, track: 0.0, x: 649.4375, baseline: 1351, color: Rgba(255, 245, 248, 255), text: "Enter", room: [649, 718] }
+Text { face: Small, track: 0.0, x: 741.62305, baseline: 1355, color: Rgba(201, 193, 232, 255), text: "Select", room: [742, 1584] }
+Rect { r: [857, 1317, 946, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [857, 1317, 946, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [857, 1363, 946, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [857, 1319, 859, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [944, 1319, 946, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [857, 1359, 946, 1365], color: Rgba(71, 51, 115, 255) }
+Text { face: Key, track: 0.0, x: 871.4668, baseline: 1351, color: Rgba(255, 245, 248, 255), text: "Bksp", room: [871, 934] }
+Text { face: Small, track: 0.0, x: 958.01953, baseline: 1355, color: Rgba(201, 193, 232, 255), text: "Back", room: [958, 1584] }
+Rect { r: [1055, 1317, 1103, 1365], color: Rgba(35, 23, 66, 255) }
+Rect { r: [1055, 1317, 1103, 1319], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1055, 1363, 1103, 1365], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1055, 1319, 1057, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1101, 1319, 1103, 1363], color: Rgba(71, 51, 115, 255) }
+Rect { r: [1055, 1359, 1103, 1365], color: Rgba(71, 51, 115, 255) }
+Text { face: Key, track: 0.0, x: 1073.542, baseline: 1351, color: Rgba(255, 245, 248, 255), text: "/", room: [1074, 1087] }
+Text { face: Small, track: 0.0, x: 1115.332, baseline: 1355, color: Rgba(201, 193, 232, 255), text: "Search", room: [1115, 1584] }
+Rect { r: [128, 1381, 176, 1429], color: Rgba(35, 23, 66, 255) }
+Rect { r: [128, 1381, 176, 1383], color: Rgba(71, 51, 115, 255) }
+Rect { r: [128, 1427, 176, 1429], color: Rgba(71, 51, 115, 255) }
+Rect { r: [128, 1383, 130, 1427], color: Rgba(71, 51, 115, 255) }
+Rect { r: [174, 1383, 176, 1427], color: Rgba(71, 51, 115, 255) }
+Rect { r: [128, 1423, 176, 1429], color: Rgba(71, 51, 115, 255) }
+Text { face: Key, track: 0.0, x: 144.96582, baseline: 1415, color: Rgba(255, 245, 248, 255), text: "F", room: [145, 161] }
+Text { face: Small, track: 0.0, x: 188.0, baseline: 1419, color: Rgba(201, 193, 232, 255), text: "Favourite", room: [188, 1584] }
+Rect { r: [351, 1381, 399, 1429], color: Rgba(35, 23, 66, 255) }
+Rect { r: [351, 1381, 399, 1383], color: Rgba(71, 51, 115, 255) }
+Rect { r: [351, 1427, 399, 1429], color: Rgba(71, 51, 115, 255) }
+Rect { r: [351, 1383, 353, 1427], color: Rgba(71, 51, 115, 255) }
+Rect { r: [397, 1383, 399, 1427], color: Rgba(71, 51, 115, 255) }
+Rect { r: [351, 1423, 399, 1429], color: Rgba(71, 51, 115, 255) }
+Text { face: Key, track: 0.0, x: 365.83105, baseline: 1415, color: Rgba(255, 245, 248, 255), text: "R", room: [366, 385] }
+Text { face: Small, track: 0.0, x: 410.54688, baseline: 1419, color: Rgba(201, 193, 232, 255), text: "Reset", room: [411, 1584] }
+Rect { r: [96, 96, 1616, 100], color: Rgba(110, 59, 120, 255) }
+Rect { r: [96, 1444, 1616, 1448], color: Rgba(110, 59, 120, 255) }
+Rect { r: [96, 100, 100, 1444], color: Rgba(110, 59, 120, 255) }
+Rect { r: [1612, 100, 1616, 1444], color: Rgba(110, 59, 120, 255) }

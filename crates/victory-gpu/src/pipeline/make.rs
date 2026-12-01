@@ -849,6 +849,8 @@ fn shared_budget() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_PIPELINE_WAIT_SHARED").is_none_or(|v| v != "0"))
 }
 
+victory_core::launch_var!("VICTORY_PIPELINE_WAIT_ONCE", "0", "A slow non-screen pipeline that timed out once is not waited for again each frame (1)");
+
 /// Whether a slow non-screen pipeline that timed out waiting once stops
 /// repeating per-frame waits on subsequent frames while its worker finishes
 /// (`VICTORY_PIPELINE_WAIT_ONCE=1`, launch only; off by default: wait on every frame).
@@ -923,6 +925,8 @@ fn parse_gate(spec: Option<&str>) -> Option<Gate> {
     let drops = parts.next().flatten().unwrap_or(64).max(1);
     Some(Gate { seconds, frame_ms, drops })
 }
+
+victory_core::launch_var!("VICTORY_FIRST_FRAMES_WAIT", "", "The world-entry pipeline gate: seconds[,frame ms[,drops]] (unset: no gate)");
 
 fn gate() -> Option<Gate> {
     static GATE_SPEC: OnceLock<Option<Gate>> = OnceLock::new();
@@ -1126,6 +1130,8 @@ fn slow_limit_for(asked: Option<&str>, processors: usize) -> usize {
         None => (worker_count(None, processors) / 4).max(1),
     }
 }
+
+victory_core::launch_var!("VICTORY_PIPELINE_SLOW", "", "Slow pipelines made at once (0: no limit; unset: 1 from 24 processors, else a quarter of the workers)");
 
 fn slow_limit() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();
@@ -1583,6 +1589,8 @@ fn worker_count_for(asked: Option<usize>, processors: usize, limited_ram: bool) 
 static BASE_WORKERS: AtomicU64 = AtomicU64::new(0);
 static EXTRA_SPAWNED: AtomicU64 = AtomicU64::new(0);
 
+victory_core::launch_var!("VICTORY_PIPELINE_WORKERS", "", "Pipeline workers, 1 to 64 (unset: two thirds of the logical processors, 2 to 16)");
+
 /// Starts the workers ([`worker_count`]) on first use.
 fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
@@ -1746,6 +1754,8 @@ const NO_TIER: u8 = u8::MAX;
 /// other runs, 3 the rest of the early list.
 const TIERS: usize = 4;
 
+victory_core::launch_var!("VICTORY_PIPELINE_PREFETCH", "0", "The early list's pipelines described from the books and started at the title's first pipeline (1)");
+
 /// `VICTORY_PIPELINE_PREFETCH=1` (unset or 0: off, as before; trustno1
 /// #1268's idea): at the title's first pipeline, the early list's pipelines
 /// (with `VICTORY_EARLY_SEED`) are described from the pipeline books
@@ -1789,6 +1799,8 @@ fn parse_order(text: &str) -> std::collections::HashMap<String, (u8, u32)> {
     }
     out
 }
+
+victory_core::launch_var!("VICTORY_PREFETCH_ORDER", "", "The first-use order file for the pipeline prefetch (unset: none)");
 
 fn order() -> &'static std::collections::HashMap<String, (u8, u32)> {
     static ORDER: OnceLock<std::collections::HashMap<String, (u8, u32)>> = OnceLock::new();
@@ -2025,6 +2037,8 @@ fn prefetch_run() {
     );
 }
 
+victory_core::launch_var!("VICTORY_PREFETCH_SLOW", "", "Known-slow pipelines made at once until world entry (0: no limit; unset: as VICTORY_PIPELINE_SLOW)");
+
 /// `VICTORY_PREFETCH_SLOW=<n>` (unset: as before): known-slow pipelines at
 /// once until world entry ([`WORLD_AT`], or the gate opening), 0 for no
 /// limit; `VICTORY_PIPELINE_SLOW` after. Before the world the title is in
@@ -2057,6 +2071,8 @@ fn slow_limit_now() -> usize {
 /// first requests.
 static WORLD_AT: AtomicU64 = AtomicU64::new(0);
 static FIRSTS: [AtomicU64; 2] = [AtomicU64::new(u64::MAX), AtomicU64::new(0)];
+
+victory_core::launch_var!("VICTORY_WORLD_ENTRY_LINE", "", "The line at world entry: 1 (256 pipelines), or n (unset: no line)");
 
 /// `VICTORY_WORLD_ENTRY_LINE=1` (or `=<n>`, unset: no line): the line at
 /// world entry, the first frame whose draws ask for `n` (256 with 1)
@@ -2119,6 +2135,8 @@ fn world_entered(frame: u64) {
     );
 }
 
+victory_core::launch_var!("VICTORY_GATE_HOLES", "0", "In the world-entry gate only draws whose drop leaves a hole wait (1)");
+
 /// `VICTORY_GATE_HOLES=1` (unset: every draw waits in the gate, as
 /// PIPE-SPEED-1): in the world-entry gate only draws whose drop leaves a
 /// hole wait ([`leaves_hole`]); those that only blend on top are dropped at
@@ -2127,6 +2145,8 @@ fn gate_holes() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_GATE_HOLES").is_some_and(|v| v == "1"))
 }
+
+victory_core::launch_var!("VICTORY_GATE_UNTIL_SCENE", "0", "The world-entry gate also closes once the first scene's pipelines are made (1)");
 
 /// `VICTORY_GATE_UNTIL_SCENE=1` (unset: its seconds, as PIPE-SPEED-1): the
 /// gate also closes once the first-scene set is all made.

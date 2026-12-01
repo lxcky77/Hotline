@@ -523,6 +523,8 @@ fn system_memory() -> (u64, u64) {
     crate::residency::memory_status().map_or((0, 0), |m| (m.ullAvailPhys, m.ullAvailPageFile))
 }
 
+victory_core::launch_var!("VICTORY_MEMORY_MAP", "1", "The address space walked for the memory map line (0: not; diagnostics builds)");
+
 /// Whether the address space is walked for the memory map line
 /// ([`log_memory_map`]). On by default (this module is in diagnostics
 /// builds only); `VICTORY_MEMORY_MAP=0` leaves the walk out.

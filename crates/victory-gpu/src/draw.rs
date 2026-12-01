@@ -1570,6 +1570,8 @@ fn heap_buffer_pass(heap: &crate::descriptor::Heap, host: &crate::descriptor::ho
     found
 }
 
+victory_core::launch_var!("VICTORY_DRAW_KEEP", "0", "Draw state keeps its lists' capacity and skips syncing targets already synced (1; or VICTORY_CPU_CARD=1)");
+
 /// Whether [`State::reset`] keeps its lists' capacity and `ensure_state`
 /// is skipped for targets already synced (`VICTORY_DRAW_KEEP=1`; PR #390).
 fn keep_capacity() -> bool {

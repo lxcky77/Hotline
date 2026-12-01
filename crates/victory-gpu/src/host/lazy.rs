@@ -31,6 +31,8 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::shadow::{CardSpan, Shadow};
 
+victory_core::launch_var!("VICTORY_LAZY_COMPARE_MB", "", "Big card copies at least this many MB compared lazily (unset: off)");
+
 /// The smallest copy (bytes) taken this way, if on.
 pub(super) fn min() -> Option<u64> {
     static MIN: OnceLock<Option<u64>> = OnceLock::new();
@@ -56,6 +58,8 @@ fn sweep_len() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
     *N.get_or_init(|| std::env::var("VICTORY_LAZY_SWEEP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(128))
 }
+
+victory_core::launch_var!("VICTORY_LAZY_NARROW", "0", "Flights' writes to big lazy card copies count only where written lately (1, with VICTORY_LAZY_COMPARE_MB)");
 
 /// Whether what flights may write of such a copy counts, for the steps that
 /// wait for flights or are done on the card in their order, as only its

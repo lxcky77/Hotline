@@ -425,6 +425,8 @@ fn title_priority(asked: i32) -> i32 {
     }
 }
 
+victory_core::launch_var!("VICTORY_TITLE_PRIORITIES", "", "Title thread priorities as set (0); unset: as the priority shim gives them");
+
 /// [`title_priority`]. What is given is kept by thread
 /// (`victory_gpu::title_priority_set`, bookkeeping only): with `title_raise`
 /// on, a thread given less than normal runs our locked code at above normal

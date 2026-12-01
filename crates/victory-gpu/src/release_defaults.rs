@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 const LAUNCHERS: [&str; 4] = ["Play-mangrove.cmd", "Play-mangrove-16gb.cmd", "Play-mangrove-sweep.cmd", "Warm-mangrove.cmd"];
+const HOTLINE_LAUNCHERS: [&str; 2] = ["Play-hotline.cmd", "Warm-hotline.cmd"];
 
 /// The `rt` argument's condition (the launchers' 2nd argument).
 const RT: &str = r#"if /i "%~2"=="rt""#;
@@ -28,7 +29,11 @@ struct Launch {
 
 impl Launch {
     fn read(name: &str) -> Launch {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../play-coolfox").join(name);
+        Self::read_in("../../play-coolfox", name)
+    }
+
+    fn read_in(dir: &str, name: &str) -> Launch {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir).join(name);
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let mut launch = Launch { always: BTreeMap::new(), when: Vec::new() };
         for (n, line) in text.lines().enumerate() {
@@ -176,6 +181,30 @@ fn the_release_launchers_start_with_the_release_defaults() {
         );
         assert_eq!(l.under(FASTCOPY, "VICTORY_LATE_WAIT_LISTS").len(), usize::from(raise), "{name}: fastcopy lists");
         assert!(l.when.iter().all(|(c, _, _, _)| c != COPYALL), "{name}: copyall sets nothing");
+    }
+}
+
+/// The public launchers (both `play-coolfox` and `play-hotline`): the local
+/// control port does not listen (`VICTORY_CONTROL=0`), the frame menu is on
+/// (`VICTORY_MENU_INPUT=1`, `VICTORY_MENU_FRAME=1`), and memory writes stay
+/// available to the teleport and cash hook (`VICTORY_CONTROL_WRITE=1`). Each
+/// value has its opposite as the case that must fail: a launcher that changes
+/// one fails.
+#[test]
+fn the_public_launchers_pin_the_control_port_off_and_the_frame_menu_on() {
+    const PINNED: [(&str, &str, &str); 4] =
+        [("VICTORY_CONTROL", "0", "1"), ("VICTORY_MENU_INPUT", "1", "0"), ("VICTORY_MENU_FRAME", "1", "0"), ("VICTORY_CONTROL_WRITE", "1", "0")];
+    let all = LAUNCHERS
+        .into_iter()
+        .map(|name| ("../../play-coolfox", name))
+        .chain(HOTLINE_LAUNCHERS.into_iter().map(|name| ("../../play-hotline", name)));
+    for (dir, name) in all {
+        let l = Launch::read_in(dir, name);
+        for (key, want, opposite) in PINNED {
+            assert_eq!(l.value(key), Some(want), "{name}: {key}");
+            assert_ne!(l.value(key), Some(opposite), "{name}: {key} must fail on the opposite");
+            assert!(l.when.iter().all(|(_, k, _, _)| k != key), "{name}: no argument changes {key}");
+        }
     }
 }
 

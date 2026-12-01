@@ -789,6 +789,8 @@ const FIRST_PAGE: usize = 0x10_0000;
 /// ([`FRAMES`]).
 const PAGE_LIMIT: usize = 1 << 25;
 
+victory_core::launch_var!("VICTORY_PAGE_RECYCLE", "0", "Freed page numbers given out again (1)");
+
 impl Pages {
     /// The first of `n` numbers, [`FRAMES`] apart, for new pages: after the
     /// last given while they fit the title's 21 bits (as before), then the
@@ -1933,6 +1935,8 @@ fn scatter(wanted: &[(usize, usize)]) -> bool {
 
 /// Pages changed under the locks at once.
 const GROUP: usize = 64;
+
+victory_core::launch_var!("VICTORY_MAP_THREADS", "8", "Threads that map a group of pages side by side (1: the caller alone; auto)");
 
 /// How many threads map a group of pages side by side (`VICTORY_MAP_THREADS`;
 /// 8 unless set; 1: the caller alone, a page after the other; `auto`: 1 while

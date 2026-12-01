@@ -1,0 +1,121 @@
+Main	0	Game	Game  ›
+Main	1	Graphics	Graphics  ›
+Main	2	Performance	Performance  ›
+Main	3	Dev	Dev  ›
+Main	4	Controls	Controls  ›
+Game	0	TeleportMenu	Teleport  ›
+Game	1	Cap	Frame cap  ·  As launched (locked)
+Game	2	Garage	Vehicles  ›
+Game	3	World	World  ›
+Game	4	DriveTimer	Drive timer  ›
+Graphics	0	Presets	Presets  ›
+Graphics	1	Ambient	Ambient stand-in  ·  off
+Graphics	2	Framegen	Frame generation  ·  not ready (made ready with VICTORY_DLSS=1 where supported; run Get-DLSS.cmd)
+Graphics	3	DlssMode	DLSS mode  ·  not running (VICTORY_DLSS=1 at launch)
+Graphics	4	Reflection	Reflection misses  ·  launch (title)
+Graphics	5	NoHit	Ray node tests return no hit  ·  Off
+Graphics	6	Cascade	Skip alpha cascade shadows  ·  Off
+Graphics	7	Water	Black water in-scatter (s1+80)  ·  On
+Graphics	8	Scatter	Black transmission in-scatter (s1+40)  ·  On
+Presets	0	Quality	Quality  ·  Frame generation off
+Presets	1	Smooth	Smooth  ·  Frame generation 2×
+Presets	2	Rt	RT  ·  Relaunch with the rt argument
+Performance	0	AdvancedPerformance	Advanced (testing only)  ›
+Performance	1	PerfWarning	Experimental switches can cause glitches or crashes.
+AdvancedPerformance	0	Lists	Lists in the air  ·  32
+AdvancedPerformance	1	Tells	Guards notify texture pass  ·  Off
+AdvancedPerformance	2	Waits	Refresh waits for other writers  ·  Off
+AdvancedPerformance	3	Batch	Indirect batch  ·  launch (1)
+AdvancedPerformance	4	Window	Indirect window  ·  launch (0)
+AdvancedPerformance	5	Perf(0)	Table slots left to their draws, frames  ·  8
+AdvancedPerformance	6	Perf(1)	Texture read-backs count as in the air  ·  0
+AdvancedPerformance	7	Perf(2)	Table fills: one descriptor-copy call per table  ·  1
+AdvancedPerformance	8	Perf(3)	Title descriptor copies mirrored per run  ·  1
+AdvancedPerformance	9	Perf(4)	Upload arenas reserved outside their lock  ·  1
+AdvancedPerformance	10	Perf(5)	Card sends laid out in one pass  ·  0
+AdvancedPerformance	11	Perf(6)	Card sends: copies overlap list recording  ·  1
+AdvancedPerformance	12	Perf(7)	Under-writes slots read lock-free  ·  1
+AdvancedPerformance	13	Perf(8)	Landed lists reset on the helper thread  ·  0
+AdvancedPerformance	14	Perf(9)	Retired resources batched per thread  ·  0
+AdvancedPerformance	15	Perf(10)	Texture refreshes read without the mapping lock  ·  0
+AdvancedPerformance	16	Perf(11)	Texture refreshes grouped under one mapping lock  ·  0
+AdvancedPerformance	17	Perf(12)	Write-watch askings of known views skipped  ·  0
+AdvancedPerformance	18	Perf(13)	Overlap the submission's write-watch queries with planning  ·  0
+AdvancedPerformance	19	Perf(14)	Batch card hash and compare passes  ·  0
+AdvancedPerformance	20	Perf(15)	Find changed byte runs with SSE2  ·  0
+AdvancedPerformance	21	Perf(16)	Deeper idle host-list pool, new lists taken from it  ·  0
+AdvancedPerformance	22	Perf(17)	Readable-span cache across submissions  ·  0
+AdvancedPerformance	23	Perf(18)	Reuse mapped list upload buffers after reset  ·  0
+AdvancedPerformance	24	Perf(19)	Serve refreshes under other writers on card  ·  0
+AdvancedPerformance	25	Perf(20)	Keep unaffected refreshes after title writes  ·  0
+AdvancedPerformance	26	Perf(21)	Title writes flush only the fills/refreshes they overlap  ·  0
+AdvancedPerformance	27	Perf(22)	Limit host-pressure reclaim to unmapped placed textures  ·  0
+AdvancedPerformance	28	Perf(23)	Skip the ~1.5 s full-heap texture pass before bakes  ·  0
+AdvancedPerformance	29	Perf(24)	Refresh jobs of 0-1 pieces run inline, no worker hand-off  ·  0
+AdvancedPerformance	30	Perf(25)	Write-watch large XMemAllocDefault blocks, later blocks only  ·  0
+AdvancedPerformance	31	Perf(26)	Texture pass stops after this many slots held back for room  ·  1024
+AdvancedPerformance	32	Perf(27)	Settles wait for landings without the submission lock  ·  0
+AdvancedPerformance	33	Perf(28)	Lists in front of the first one that waits are sent before the wait  ·  0
+AdvancedPerformance	34	Perf(29)	Texture read-backs write only the differing bytes  ·  0
+AdvancedPerformance	35	Perf(30)	Texture read-backs covering their whole allocation skip reading title memory  ·  0
+AdvancedPerformance	36	Perf(31)	Texture read-backs a later one in the same flight overwrites are dropped  ·  0
+AdvancedPerformance	37	Perf(32)	Fetch back nothing from GPU-read-only (1) / and write-combined (2) memory; 3 verifies  ·  0
+AdvancedPerformance	38	Perf(33)	Pipelines that draws keep waiting for are made first  ·  0
+AdvancedPerformance	39	Perf(34)	Extra pipeline workers for draw-requested pipelines  ·  0
+AdvancedPerformance	40	Perf(35)	Draw-requested pipelines made at normal thread priority  ·  0
+AdvancedPerformance	41	Perf(36)	Demand lane: most-blocking pipeline first  ·  0
+AdvancedPerformance	42	Perf(37)	Identical title pipelines share one host pipeline job  ·  0
+AdvancedPerformance	43	Perf(38)	Write faults open their block outside the guards' lock  ·  0
+AdvancedPerformance	44	Perf(39)	The title's copies open a lone guarded block with no take of the guards' lock  ·  0
+AdvancedPerformance	45	Perf(40)	Extra pipeline workers also prewarm the early list  ·  0
+AdvancedPerformance	46	Perf(41)	Prewarm order: compute, then one per shader set, then variants  ·  0
+AdvancedPerformance	47	Perf(42)	dev.21 mesh indirect rule: Y or Z of 0 runs nothing  ·  0
+AdvancedPerformance	48	Perf(43)	dev.21 placed views: console words 12-15 kept  ·  0
+AdvancedPerformance	49	Perf(44)	dev.21: small UAV textures not made with their views  ·  0
+AdvancedPerformance	50	Perf(45)	dev.21 sweep: a copy let go keeps its used stamp  ·  0
+AdvancedPerformance	51	Perf(46)	A0-RIGHT: count mesh records drawn only because of (X,1,1), per pipeline  ·  log
+AdvancedPerformance	52	Perf(47)	GPU tile lists kept from title bytes / fenced  ·  off
+AdvancedPerformance	53	Perf(48)	Mapping calls and frees off the guards' lock  ·  0
+AdvancedPerformance	54	Perf(49)	World-entry memory burst: stock kept, windows off the table lock  ·  0
+AdvancedPerformance	55	Perf(50)	Title threads below normal run our locked code at above normal  ·  0
+AdvancedPerformance	56	Perf(51)	Draws that would leave a hole wait for their pipeline at every scene  ·  0
+AdvancedPerformance	57	Perf(52)	Blocking fence waits wait for their value alone, no settle  ·  0
+AdvancedPerformance	58	Perf(53)	Our own writes of title memory mark their 4 KiB parts, not the 64 KiB page  ·  0
+AdvancedPerformance	59	Perf(54)	Landings read card copies as their flight left them  ·  0
+AdvancedPerformance	60	Perf(55)	Mapping calls go before texture refreshes; same pages kept in place  ·  0
+AdvancedPerformance	61	Perf(56)	Index-picked textures a DirectStorage write just covered go first  ·  0
+AdvancedPerformance	62	Perf(57)	SHOW_AFTER neutral texture only for host textures made this frame  ·  0
+AdvancedPerformance	63	Perf(58)	DirectStorage source and zlib buffers reused, not zeroed first  ·  0
+AdvancedPerformance	64	Perf(59)	A file released with DirectStorage reads in flight stays open until they are done  ·  0
+AdvancedPerformance	65	Perf(60)	Card copies' piece hashes are slices of shared buffers  ·  0
+AdvancedPerformance	66	Perf(61)	Flights settled at each present (1), or the title held to the landed frame before (2)  ·  0
+AdvancedPerformance	67	Perf(62)	Shader writes into big write-combined buffers stay on the card, no copy-back; 2 = upstream's looser rule, launch only  ·  0
+AdvancedPerformance	68	Perf(63)	Landing bits of host copies looked at without a lock, a word at a time  ·  0
+AdvancedPerformance	69	Perf(64)	Aliased blocks change protection outside the guards' lock  ·  0
+AdvancedPerformance	70	Perf(65)	Let go windows of title memory unasked for N seconds  ·  0
+AdvancedPerformance	71	Perf(66)	Windows of title memory over N MB go, coldest first  ·  0
+AdvancedPerformance	72	Perf(67)	Keep one empty staging block instead of up to eight  ·  0
+AdvancedPerformance	73	Perf(68)	Submissions prepared on one thread and sent by another  ·  0
+AdvancedPerformance	74	Perf(69)	Table entries a list already brought up to date are left as they are  ·  0
+AdvancedPerformance	75	Perf(70)	Once-a-frame passes keyed by their lists' frame, not the title's origin count  ·  0
+AdvancedPerformance	76	Perf(71)	The title's flip (flip) or origin (gate; writer, writer_n: its title-memory writers) wait held until its frame landed  ·  0
+AdvancedPerformance	77	Perf(72)	Copies remember the ranges they took whole, unwritten ones not read again  ·  0
+AdvancedPerformance	78	Perf(73)	A landing's merges into title memory on more threads  ·  0
+AdvancedPerformance	79	Perf(74)	Askings neither wait for another's arming nor for the guards' lock when theirs is done  ·  0
+AdvancedPerformance	80	Perf(75)	Write journal notes in a lock-free table, not the locked map  ·  0
+AdvancedPerformance	81	Perf(76)	Fan-outs sized by measured work; title writes find what they touch by index  ·  0
+AdvancedPerformance	82	Perf(77)	Time the preparing's stages (1), and list steps and draws too (2); measure only  ·  0
+AdvancedPerformance	83	Perf(78)	Count bytes copies are given before the flight that changes them landed  ·  0
+AdvancedPerformance	84	Perf(79)	Retired host objects taken out and dropped by a thread of their own, at most 64 buries behind  ·  0
+AdvancedPerformance	85	Perf(80)	Spares the sweep trims are dropped apart, after the lag, not by the submitting thread  ·  0
+AdvancedPerformance	86	Perf(81)	Shader writes copied back by memory class: 1 #3838's set, ro GPU read-only only; held at 0 with ray-traced lighting  ·  0
+AdvancedPerformance	87	Perf(82)	With unified_back=1: write-combined pieces of any copy (2), card copies (1), all-write-combined card copies (0)  ·  2
+AdvancedPerformance	88	Perf(83)	With unified_back: what another copy holds is copied back (1 #3838's, 0 off, 2 any copy and views)  ·  1
+AdvancedPerformance	89	Perf(84)	With unified_back: card copies with writes left send only changed dwords (1) or written pages whole (0, upstream)  ·  0
+AdvancedPerformance	90	Perf(85)	Slots remapped or streamed that a table read lately are queued after the grace, not dropped  ·  0
+AdvancedPerformance	91	Perf(86)	With unified_back=1: cached non-coherent memory copied back too  ·  0
+Dev	0	Pause	Pause frame stats in the log  ·  Off
+Dev	1	Unavailable	Dump next frame  ·  Capture is off
+Dev	2	CopyStats	Copy live stats to clipboard
+Dev	3	FrameOverlay	Frame-time overlay  ·  Off
+Dev	4	Save	Export launcher settings

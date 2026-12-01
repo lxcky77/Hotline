@@ -9,6 +9,8 @@ pub const AUTO: &str = "auto";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub disable_motion_blur: bool,
+    /// "Experimental: skip large copy-back" (off by default; refused while rt or fast copy is on).
+    pub exp_copy_back: bool,
     /// Empty = `game\` beside play-coolfox\ (the .cmd default).
     pub game_dir: String,
     /// The launcher (`choices.memory`) follows the preset and is not saved.
@@ -19,7 +21,7 @@ pub struct Saved {
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { disable_motion_blur: false, game_dir: String::new(), choices: Choices::default(), preset: AUTO.to_string() }
+        Saved { disable_motion_blur: false, exp_copy_back: false, game_dir: String::new(), choices: Choices::default(), preset: AUTO.to_string() }
     }
 }
 
@@ -28,7 +30,7 @@ pub fn to_text(s: &Saved) -> String {
     let b = |v: bool| if v { "1" } else { "0" };
     format!(
         "# Mangrove launcher settings (written by the launcher window)\r\n\
-game_dir={}\r\nconsole={}\r\npreset={}\r\nrt={}\r\nfps30={}\r\nfastcopy={}\r\nfg={}\r\ndisable_motion_blur={}\r\n",
+game_dir={}\r\nconsole={}\r\npreset={}\r\nrt={}\r\nfps30={}\r\nfastcopy={}\r\nfg={}\r\ndisable_motion_blur={}\r\nexp_copy_back={}\r\n",
         s.game_dir,
         match c.console {
             Console::S => "s",
@@ -40,6 +42,7 @@ game_dir={}\r\nconsole={}\r\npreset={}\r\nrt={}\r\nfps30={}\r\nfastcopy={}\r\nfg
         b(c.fastcopy),
         b(c.fg),
         b(s.disable_motion_blur),
+        b(s.exp_copy_back),
     )
 }
 
@@ -70,6 +73,7 @@ pub fn from_text(text: &str) -> Saved {
             "fastcopy" => s.choices.fastcopy = on,
             "fg" => s.choices.fg = on,
             "disable_motion_blur" => s.disable_motion_blur = on,
+            "exp_copy_back" => s.exp_copy_back = on,
             _ => {}
         }
     }
@@ -108,6 +112,7 @@ mod tests {
             for preset in [AUTO, "8gb-card", "my_own.2"] {
                 let s = Saved {
                     disable_motion_blur: true,
+                    exp_copy_back: true,
                     game_dir: dir.to_string(),
                     choices: Choices {
                         console: Console::X,
@@ -125,6 +130,10 @@ mod tests {
         assert_eq!(from_text("junk\nmemory=16gb\npreset=a b\n"), Saved::default());
         assert_eq!(from_text("copyall=1\n"), Saved::default(), "an old Safe picture line does not turn fast copy on");
         assert!(from_text("fastcopy=1\n").choices.fastcopy);
+        assert!(!Saved::default().exp_copy_back, "the experimental option is off by default");
+        assert!(!from_text("fastcopy=1\nrt=1\n").exp_copy_back, "an older file has it off");
+        assert!(from_text("exp_copy_back=1\n").exp_copy_back);
+        assert!(!from_text("exp_copy_back=0\n").exp_copy_back);
         assert_eq!(from_text("preset=..\\x\n").preset, AUTO, "a preset id is a plain name");
     }
 

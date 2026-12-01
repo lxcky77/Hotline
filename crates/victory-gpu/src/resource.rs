@@ -1851,6 +1851,8 @@ pub(crate) fn room_terms(memory: Option<[u64; 4]>) -> Option<[u64; 5]> {
     ])
 }
 
+victory_core::launch_var!("VICTORY_CARD_ROOM_FOR_TARGETS_MB", "3072", "MB of the card the texture queue leaves for render targets not made yet (0: none)");
+
 /// The bytes of the card's memory the texture queue leaves free for
 /// render targets and other host copies the host itself writes that are
 /// not made yet: `VICTORY_CARD_ROOM_FOR_TARGETS_MB` (3,072; 0: none, as
@@ -1911,6 +1913,8 @@ fn settled_room(kept: u64, now: u64, grew_at: u64) -> u64 {
     const LEFT: u64 = 256 << 20;
     if grew_at == 0 || now < grew_at + QUIET_MS { kept } else { kept.min(LEFT) }
 }
+
+victory_core::launch_var!("VICTORY_TARGETS_ROOM_SETTLED", "0", "The room kept for render targets shrinks to 256 MiB once they stop growing for a minute (1)");
 
 /// `VICTORY_TARGETS_ROOM_SETTLED=1`: the room kept for render targets not
 /// made yet ([`targets_room_kept`], 3,072 MB less what targets hold) shrinks
@@ -2243,6 +2247,8 @@ pub(crate) fn remapped(at: u64, len: u64) {
     let mut ranges = UNMAPPED.lock().unwrap_or_else(|e| e.into_inner());
     ranges.retain(|&(r, r_end)| !overlap_any(r, r_end - r, &[(start, end)]));
 }
+
+victory_core::launch_var!("VICTORY_SWEEP_UNMAPPED", "0", "The sweep lets go placed host copies whose title memory is unmapped (1)");
 
 /// `VICTORY_SWEEP_UNMAPPED=1` (launch-only, default off = old behaviour):
 /// the sweep lets go placed host copies whose title memory is unmapped on the
@@ -2990,6 +2996,8 @@ fn host_texture_as(
     }
     texture
 }
+
+victory_core::launch_var!("VICTORY_TARGET_PRIORITY", "0", "Host textures the card writes are made with high residency priority (1)");
 
 /// `VICTORY_TARGET_PRIORITY=1`: host textures the card renders to or writes
 /// (render targets, depth, unordered access) are made with the high

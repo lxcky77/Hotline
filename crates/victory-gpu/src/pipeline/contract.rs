@@ -52,6 +52,8 @@ pub(crate) fn with_test_level<R>(level: u8, f: impl FnOnce() -> R) -> R {
     r
 }
 
+victory_core::launch_var!("VICTORY_PIPELINE_PACKET", "0", "The console pipeline packet: 0 as before, 1 or 2");
+
 /// `VICTORY_PIPELINE_PACKET`: 0 (default, as before), 1 or 2 (see the module).
 pub(crate) fn level() -> u8 {
     #[cfg(test)]

@@ -443,6 +443,8 @@ enum Policy {
     Tiered(hybrid::Tiered),
 }
 
+victory_core::launch_var!("VICTORY_OWN_CPUS", "", "The CPU sets our threads keep to (auto, hybrid|ecores|pcores by the thread's tier, or <first>-<last>; unset: none)");
+
 /// What `VICTORY_OWN_CPUS` comes to. Once a split's ids are chosen they are also the process's default, which every
 /// thread that asks nothing follows: our workers that never ask, the
 /// driver's threads, and the title's threads that set no mask. A title

@@ -52,6 +52,8 @@ pub(crate) fn on() -> bool {
     })
 }
 
+victory_core::launch_var!("VICTORY_THIN", "0", "List calls only write down their arguments; threads of ours work out what they mean (1)");
+
 /// Whether it is asked for.
 pub(crate) fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -316,6 +318,8 @@ fn back_list(kind: u32) -> This {
     super::close(list);
     list
 }
+
+victory_core::launch_var!("VICTORY_THIN_THREADS", "8", "Threads of the thin lists, 1 to 32");
 
 fn start() {
     let threads = std::env::var("VICTORY_THIN_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8usize).clamp(1, 32);

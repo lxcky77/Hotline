@@ -260,6 +260,8 @@ type File = *mut c_void;
 
 // kernel32 and its file API sets.
 
+victory_core::launch_var!("VICTORY_FILE_BUFFERED", "0", "Read-only synchronous opens of title files go through the host's file cache (1)");
+
 /// `VICTORY_FILE_BUFFERED` (off by default, `=1` on): a read-only,
 /// synchronous open of a title file loses `FILE_FLAG_NO_BUFFERING` and
 /// `FILE_FLAG_RANDOM_ACCESS`, so the host's file cache and read-ahead serve

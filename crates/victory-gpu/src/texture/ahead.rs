@@ -36,6 +36,8 @@ const MOST: u64 = 96 << 20;
 /// Bytes and textures of one submission at most.
 const BATCH: (u64, usize) = (16 << 20, 64);
 
+victory_core::launch_var!("VICTORY_UPLOAD_AHEAD", "0", "Texture uploads sent ahead of the list that shows them (1)");
+
 /// Whether it is on (`VICTORY_UPLOAD_AHEAD`; off).
 pub(crate) fn on() -> bool {
     #[cfg(feature = "diagnostics")]

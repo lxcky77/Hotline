@@ -36,6 +36,8 @@ use super::*;
 use crate::bufferheaps::{self, Kind};
 use crate::host::Host;
 
+victory_core::launch_var!("VICTORY_WINDOWS_BAR_MB", "0", "The most MB of title memory windows that lie in the card's memory, filled by the CPU through the bus (Resizable BAR; 0: none)");
+
 /// `VICTORY_WINDOWS_BAR_MB` in bytes: the most bytes of windows in card memory
 /// the CPU maps.
 fn most() -> u64 {

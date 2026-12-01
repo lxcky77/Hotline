@@ -10,6 +10,8 @@ use crate::shadow::Shadow;
 #[cfg(feature = "diagnostics")]
 mod redirect_stats;
 
+victory_core::launch_var!("VICTORY_CARD_STEPS", "0", "Steps done on the card: 1 descriptor tables' constant buffers, 2 the title's buffer copies too (relay stage 2)");
+
 /// The stage (`VICTORY_CARD_STEPS`; off by default): `1` constant buffers
 /// of descriptor tables (`Step::Fill` with a slot of its own), `2` the
 /// title's buffer copies (`Step::Copy`) too, with the steps of the same
@@ -85,6 +87,8 @@ pub(super) fn stage() -> u32 {
         _ => 0,
     })
 }
+
+victory_core::launch_var!("VICTORY_PLACED_ORDER", "0", "A copy at its place in a list is in the way only of what stands behind it (1)");
 
 /// Whether a copy at its place in a list ([`place`]) is only in the way of
 /// what is done on the card in front of the lists if that stands behind it in

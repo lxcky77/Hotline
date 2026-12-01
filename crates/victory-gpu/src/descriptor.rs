@@ -1612,6 +1612,8 @@ pub(crate) extern "system" fn create_uav(
     record(handle, view);
 }
 
+victory_core::launch_var!("VICTORY_PLACED_PADDING", "1", "Placed views keyed without their padding words (0: every word keys the shape)");
+
 /// Placed views are keyed without the padding words of their resource and
 /// view descriptions ([`placed_resource_words`], [`placed_view_words`];
 /// Vice-Tay #27, trustno1-coder/VIctory-NVIDIA PR #58: resource words 1 and

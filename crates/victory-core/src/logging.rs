@@ -17,6 +17,8 @@ const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
     LevelFilter::INFO
 };
 
+crate::launch_var!("VICTORY_LOG", "", "The log filter, as RUST_LOG (unset: RUST_LOG, else the binary's default level)");
+
 pub fn init(default_level: &str) {
     let filter = std::env::var("VICTORY_LOG")
         .or_else(|_| std::env::var("RUST_LOG"))

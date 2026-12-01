@@ -44,6 +44,11 @@ use windows::core::{Interface, s};
 use crate::host::{HostList, host, retire, retire_resource};
 use crate::object::{E_INVALIDARG, HRESULT, S_OK, This};
 
+victory_core::launch_var!("VICTORY_HW_RT", "0", "Hardware ray tracing (1): the title's structures are built as DXR 1.1 ones and traversal loops become RayQuery; unified_back and VICTORY_WC_NO_BACK are held off then");
+victory_core::launch_var!("VICTORY_BVH_MISS", "", "With VICTORY_HW_RT=1 a value but 1 is overridden, and said: ray walks left in software miss every node");
+victory_core::launch_var!("VICTORY_HW_RT_LIFT", "1", "With VICTORY_HW_RT=1: 0 (diagnostic) builds the structures but lifts no traversal loop, every ray misses");
+victory_core::launch_var!("VICTORY_HW_RT_WHY", "0", "Says in the log why a program's traversal loops were not lifted to RayQuery (1; 2: more)");
+
 /// `VICTORY_HW_RT=1` (off by default; being measured): hardware ray tracing.
 /// The title's `XboxBvhBuilder` calls (`victory-hle`'s `xboxbvh` module, in
 /// place of the title's DLL) become DXR 1.1 structures built by the host, and
@@ -77,6 +82,8 @@ pub fn requested() -> bool {
         on
     })
 }
+
+victory_core::launch_var!("VICTORY_HW_RT_REFIT", "1", "With VICTORY_HW_RT=1: a dynamic structure's update is a refit (0: a full build each time)");
 
 /// Whether per-frame dynamic BLAS `PERFORM_UPDATE` refits are enabled
 /// (on by default when `VICTORY_HW_RT=1`; set `VICTORY_HW_RT_REFIT=0` to

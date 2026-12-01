@@ -378,6 +378,8 @@ pub(crate) fn save_read_back(
 static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::HostTexture>)>> =
     std::sync::Mutex::new(Vec::new());
 
+victory_core::launch_var!("VICTORY_DUMP_TARGETS", "0", "With a capture folder, the frame's targets dumped (diagnostics)");
+
 fn dump_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| folder().is_some() && crate::switch::on("VICTORY_DUMP_TARGETS"))
@@ -435,6 +437,8 @@ pub(crate) fn note_first_read(resource: crate::object::This) {
         targets.push((wanted, copy));
     }
 }
+
+victory_core::launch_var!("VICTORY_DUMP_BUFFERS", "", "With a capture, these title buffers' host copies as the frame left them: address[:bytes],... (diagnostics)");
 
 /// `VICTORY_DUMP_BUFFERS=<address>[:<bytes>],...` (hex addresses, `0x` or
 /// not; bytes decimal or `0x` hex, 64 KiB unset): with the targets, the host
@@ -830,6 +834,8 @@ fn small_float(bits: u32, man: u32) -> f32 {
         e => (1.0 + m / (1 << man) as f32) * 2f32.powi(e as i32 - 15),
     }
 }
+
+victory_core::launch_var!("VICTORY_DUMP_P10", "0", "With a capture, the extra planes of 10-bit targets (diagnostics)");
 
 /// Rows of a host format as 8-bit RGBA: 8-bit color as is, everything else
 /// as channel values scaled so the largest finite one is white (single

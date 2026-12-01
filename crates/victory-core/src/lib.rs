@@ -12,6 +12,7 @@ pub mod config;
 pub mod logging;
 pub mod policy;
 pub mod start;
+pub mod switches;
 pub mod teleport;
 pub mod window;
 

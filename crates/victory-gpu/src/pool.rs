@@ -64,6 +64,8 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     sweep_pool(&STAGING, tick, staging_limit, unlock);
 }
 
+victory_core::launch_var!("VICTORY_POOL_SWEEP_UNLOCK", "0", "A pool's sweep drops its retired blocks after it lets go of the pool's lock, even with sweep_aside off (1)");
+
 /// `VICTORY_POOL_SWEEP_UNLOCK=1` (off by default; `VICTORY_AB` can switch it):
 /// lets go of a pool's allocator mutex before the sweep drops retired blocks
 /// (after trustno1-coder/VIctory-NVIDIA#4393), even when `sweep_aside` is off.

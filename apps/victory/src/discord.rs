@@ -4,6 +4,10 @@ use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+victory_core::launch_var!("VICTORY_DISCORD_APP_ID", "", "The Discord application id for rich presence (unset: none)");
+victory_core::launch_var!("VICTORY_DISCORD_HOVER", "", "Rich presence: the image's hover text");
+victory_core::launch_var!("VICTORY_DISCORD_IMAGE", "", "Rich presence: the image's key");
+
 pub(crate) fn start() {
     let Some(id) = std::env::var("VICTORY_DISCORD_APP_ID")
         .ok()

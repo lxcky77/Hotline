@@ -1,0 +1,50 @@
+size 1280x720 quarters 4 panel [48, 48, 408, 536]
+Rect { r: [50, 50, 406, 534], color: Rgba(9, 7, 20, 230) }
+Text { face: MonoHud, track: 0.0, x: 332.23438, baseline: 73, color: Rgba(201, 193, 232, 255), text: "8.4 ms", room: [282, 392] }
+Text { face: MonoHud, track: 0.0, x: 64.0, baseline: 73, color: Rgba(255, 245, 248, 255), text: "118 shown / 59 rendered", room: [64, 324] }
+Rect { r: [50, 84, 406, 85], color: Rgba(45, 31, 78, 255) }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 104, color: Rgba(201, 193, 232, 255), text: "frame", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 104, color: Rgba(255, 245, 248, 255), text: "mean  16.9 worst  24.1", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 126, color: Rgba(201, 193, 232, 255), text: "prepare", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 126, color: Rgba(255, 245, 248, 255), text: "  12.1 ms", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 148, color: Rgba(201, 193, 232, 255), text: "copies up", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 148, color: Rgba(255, 245, 248, 255), text: "   4.2 ms    2.10 MB", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 170, color: Rgba(201, 193, 232, 255), text: "copy-back", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 170, color: Rgba(255, 245, 248, 255), text: "   7.1 ms    9.40 MB", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 192, color: Rgba(201, 193, 232, 255), text: "GPU wait", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 192, color: Rgba(255, 245, 248, 255), text: "   0.3 ms", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 214, color: Rgba(201, 193, 232, 255), text: "draws", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 214, color: Rgba(255, 245, 248, 255), text: "  5932", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 236, color: Rgba(201, 193, 232, 255), text: "not drawn", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 236, color: Rgba(255, 245, 248, 255), text: "    12 (3 being made)", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 258, color: Rgba(201, 193, 232, 255), text: "lists", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 258, color: Rgba(255, 245, 248, 255), text: "    12 / 256", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 280, color: Rgba(201, 193, 232, 255), text: "VRAM", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 280, color: Rgba(255, 245, 248, 255), text: "   9.2 / 13.7 GB", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 302, color: Rgba(201, 193, 232, 255), text: "RAM", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 302, color: Rgba(255, 245, 248, 255), text: "   9.1 GB    6.2 free", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 324, color: Rgba(201, 193, 232, 255), text: "textures", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 324, color: Rgba(255, 245, 248, 255), text: "   124 waiting", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 346, color: Rgba(201, 193, 232, 255), text: "frame gen", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 346, color: Rgba(255, 245, 248, 255), text: "on (2x frames)", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 368, color: Rgba(201, 193, 232, 255), text: "DLSS", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 368, color: Rgba(255, 245, 248, 255), text: "auto (now quality)", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 390, color: Rgba(201, 193, 232, 255), text: "changed", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 390, color: Rgba(255, 245, 248, 255), text: "     3 switches", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 412, color: Rgba(201, 193, 232, 255), text: "seat", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 412, color: Rgba(255, 245, 248, 255), text: "driver", room: [167, 392] }
+Text { face: Mono, track: 0.0, x: 64.0, baseline: 434, color: Rgba(201, 193, 232, 255), text: "position", room: [64, 163] }
+Text { face: Mono, track: 0.0, x: 167.125, baseline: 434, color: Rgba(255, 245, 248, 255), text: "-1234, 2346, 12", room: [167, 392] }
+Rect { r: [50, 442, 406, 466], color: Rgba(20, 13, 41, 240) }
+Text { face: Tiny, track: 0.0, x: 64.0, baseline: 460, color: Rgba(201, 193, 232, 255), text: "PINNED", room: [64, 184] }
+Text { face: Tiny, track: 0.0, x: 311.4922, baseline: 460, color: Rgba(201, 193, 232, 255), text: "P pins a row", room: [125, 392] }
+Rect { r: [50, 466, 406, 467], color: Rgba(45, 31, 78, 255) }
+Text { face: Field, track: 0.0, x: 372.59375, baseline: 491, color: Rgba(255, 245, 248, 255), text: "32", room: [228, 392] }
+Text { face: Field, track: 0.0, x: 64.0, baseline: 491, color: Rgba(255, 245, 248, 255), text: "Lists in the air", room: [64, 365] }
+Rect { r: [50, 500, 406, 501], color: Rgba(45, 31, 78, 255) }
+Text { face: Field, track: 0.0, x: 367.1621, baseline: 525, color: Rgba(255, 245, 248, 255), text: "Off", room: [228, 392] }
+Text { face: Field, track: 0.0, x: 64.0, baseline: 525, color: Rgba(255, 245, 248, 255), text: "Frame-time overlay", room: [64, 359] }
+Rect { r: [48, 48, 408, 50], color: Rgba(110, 59, 120, 255) }
+Rect { r: [48, 534, 408, 536], color: Rgba(110, 59, 120, 255) }
+Rect { r: [48, 50, 50, 534], color: Rgba(110, 59, 120, 255) }
+Rect { r: [406, 50, 408, 534], color: Rgba(110, 59, 120, 255) }

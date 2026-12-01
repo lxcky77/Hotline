@@ -469,6 +469,8 @@ static READ_BLOCKS: RwLock<BTreeMap<u64, u64>> = RwLock::new(BTreeMap::new());
 static READ_ANY: AtomicBool = AtomicBool::new(false);
 const BLOCK: u64 = 64 << 10;
 
+victory_core::launch_var!("VICTORY_UNIFIED_READ_BLOCKS", "", "The file of blocks unified_back always copies back (unset: none)");
+
 fn read_file() -> &'static ReadFile {
     static FILE: OnceLock<ReadFile> = OnceLock::new();
     FILE.get_or_init(|| {
