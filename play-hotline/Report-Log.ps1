@@ -48,7 +48,7 @@ Add ("GPU: " + ($gpus -join "; "))
 Add ("pagefile: " + $(if ($pf) { $pf -join "; " } else { "none / system managed" }))
 Add ""
 # build and setup
-foreach ($pat in @('^build ', '^console ', '^frame rate:', 'host pipeline library loaded', 'pipelines known from earlier runs', 'upscaling ')) {
+foreach ($pat in @('^build ', '^console ', '^frame rate:', 'host pipeline library loaded', 'pipelines known from earlier runs', '^upscaling ')) {
     $m = $lines | Where-Object { $_ -match $pat } | Select-Object -First 1
     if ($m) { Add (Body $m) }
 }

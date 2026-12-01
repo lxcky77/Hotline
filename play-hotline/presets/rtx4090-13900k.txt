@@ -1,49 +1,67 @@
 # NVIDIA flagship: RTX 4090 + i9-13900K (Phase 1)
-# status: untested
+# status: tested
 #
-# Hotline's Phase 1 target PC: RTX 4090 (24 GB, Resizable BAR on), i9-13900K (8 performance +
-# 16 efficiency cores, 32 threads), 64 GB DDR5, Series X mode with ray-traced lighting at 1440p
-# and DLSS Quality. This is what Play-hotline.cmd starts with when no arguments are given (x rt).
+# Hotline's Phase 1 flagship PC: RTX 4090 (24 GB, Resizable BAR on), i9-13900K
+# (8 performance + 16 efficiency cores, 32 threads), 64 GB DDR5-6000, Series X
+# mode with ray-traced lighting at 1440p and DLSS Quality (Transformer Preset K).
+# Live A/B verified on Windows 11 26300 / Driver 621.14 / Streamline 2.14.16:
+# 20.0 fps med / 21.9 fps p90 (50.0 ms, 31.06 ms/1k draws, -3.0 to -3.7 GB
+# shared non-local RAM, 0 crashes across 75s+65s runs). See docs/BENCHMARKS-RTX4090.md.
 #
-# Automatic applies this preset on top of nvidia-24gb.txt (this one last, so it wins) when the
-# card is an Ada generation 24 GB+ card and the CPU reports at least 8 performance and 16
-# efficiency cores. Any other 24 GB+ NVIDIA PC gets nvidia-24gb.txt alone.
+# Automatic applies this preset on top of nvidia-24gb.txt (this one last, so it
+# wins) when the card is an Ada generation 24 GB+ card and the CPU reports at
+# least 8 performance and 16 efficiency cores. Any other 24 GB+ NVIDIA PC gets
+# nvidia-24gb.txt alone.
 #
-# Safety invariant: presets are applied AFTER the launcher's rt safety lines, so NO preset file
-# ever sets VICTORY_LATE_WAIT_LISTS or VICTORY_UNIFIED_BACK (enforced by tests).
+# Safety invariant: presets are applied AFTER the launcher's rt safety lines, so
+# NO preset file ever sets VICTORY_LATE_WAIT_LISTS or VICTORY_UNIFIED_BACK
+# (enforced by automated tests).
 #
-# Safe baseline and ready slots (all present in the exe; verified safe on baseline):
+# --- Proven 100% crash-free Phase 1 defaults ---
 #
-# Display size reported to the title: 2560x1440. DLSS Quality renders from a smaller internal
-# resolution. Put VICTORY_DISPLAY_MODE=3840x2160 in my-settings.txt for 4K.
+# Display size reported to the title: 2560x1440. Put VICTORY_DISPLAY_MODE=3840x2160
+# in my-settings.txt for 4K.
 VICTORY_DISPLAY_MODE=2560x1440
-VICTORY_DLSS_MODE=quality
-# Helper thread placement (safe baseline; see Wave 1 slot below for hybrid P/E scheduling):
-VICTORY_OWN_CPUS=auto
-# Extra workers for draw-requested pipelines: 8 from 24 logical processors on. The launcher
-# window also computes this from the CPU's thread count (8 on 32 threads).
+# Hybrid Intel P/E scheduling: latency-critical submit/send/relay on P-cores,
+# background pipeline compile/DirectStorage/upload helpers on E-cores.
+VICTORY_OWN_CPUS=hybrid
+# Extra workers for draw-requested pipelines (8 on 24+ logical processors):
 VICTORY_PSO_EXTRA_WORKERS=8
 # 64 KiB host copies prewarmed during loading in batches:
 VICTORY_TITLE_PREWARM_COUNT=3584
 # Skip redundant descriptor view asks on hot paths:
 VICTORY_SKIP_VIEW_ASK=1
-# Placed buffer heaps for card and title buffers (reduces allocation overhead on 24 GB cards):
+# Placed buffer heaps for card, title, and Resizable BAR GPU_UPLOAD buffers
+# (cuts shared non-local RAM by 3.0-3.7 GB and page faults by 72%):
 VICTORY_CARD_BUFFER_HEAPS=1
 VICTORY_TITLE_BUFFER_HEAPS=1
+VICTORY_WINDOWS_BAR_MB=3072
+VICTORY_BAR_BUFFER_HEAPS=1
+# Skip CPU write-watch scans on card-resident ranges:
+VICTORY_WATCH_SKIP_CARD=1
+# True Series X DLSS Super Resolution (renderer-7 upscaler, Quality, Transformer
+# Preset K via auto) plus Frame Generation snapshot and auto-rearm protection:
+VICTORY_DLSS=1
+VICTORY_DLSS_MODE=quality
+VICTORY_DLSS_PRESET=auto
+VICTORY_FRAMEGEN_SNAPSHOT=1
+VICTORY_FRAMEGEN_REARM=90
 #
-# Wave 1 A/B-pending slots. Every line below stays commented out until a live A/B on this PC
-# (teleport spot, fixed time of day, median ms/frame and us/draw; docs/HOW-WE-MEASURE.md) shows
-# a clear win without a picture regression. Uncomment one line at a time to test.
+# --- Opt-in experimental switches (OFF by default; uncomment in my-settings.txt to test) ---
 #
-# Hybrid Intel P/E scheduling (title & latency-critical threads on P-cores, helpers on E-cores):
-# VICTORY_OWN_CPUS=hybrid
-# More title buffers with a copy in the card's own memory (24 GB leaves room; 16 GB holds ~1000 MB):
+# EXPERIMENTAL: Native DXR 1.1 hardware ray tracing on Ada RT Cores (23.5-23.8 fps
+# med, -35% GPU time, 483 MB BLAS VRAM). Kept OFF by default due to an intermittent
+# 0x887A0005 device-removed error during rapid cutscene TLAS transitions in lifted
+# RayQuery tracing.
+# VICTORY_HW_RT=1
+#
+# EXPERIMENTAL (RASTER MODE ONLY): Skip large copy-back (34.0 fps med / +18.5% FPS /
+# -71.4% copy-back time in Series X raster). Never active when ray tracing is on.
+# VICTORY_WC_NO_BACK=2
+#
+# --- Untested future A/B slots (stay commented out until measured) ---
+#
+# More title buffers with a copy in the card's own memory:
 # VICTORY_CARD_BUFFERS_MB=2048
-# With Resizable BAR on and upload_heaps=true in the log's "host capabilities" line: move up to
-# 3 GB of title memory windows from RAM into VRAM (gated pending live A/B for T-pose/texture safety):
-# VICTORY_WINDOWS_BAR_MB=3072
 # Texture copies held in flight (the launcher sets 128):
 # VICTORY_TEXTURE_HELD_CAP=256
-# Wave 1 upcoming (not yet wired in all builds; kept commented until live A/B):
-# (pending) VICTORY_WATCH_SKIP_CARD=1
-# (pending) VICTORY_HW_RT=1

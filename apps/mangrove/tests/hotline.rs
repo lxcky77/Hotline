@@ -111,7 +111,7 @@ fn hotline_presets_parse_cleanly_and_names_exist_in_exe() {
     for (k, v) in [
         ("VICTORY_DISPLAY_MODE", "2560x1440"),
         ("VICTORY_DLSS_MODE", "quality"),
-        ("VICTORY_OWN_CPUS", "auto"),
+        ("VICTORY_OWN_CPUS", "hybrid"),
         ("VICTORY_PSO_EXTRA_WORKERS", "8"),
         ("VICTORY_TITLE_PREWARM_COUNT", "3584"),
         ("VICTORY_SKIP_VIEW_ASK", "1"),
@@ -172,9 +172,18 @@ fn hotline_launchers_banner_cache_discord_and_hook() {
             !text.contains("1576370539780645025"),
             "{name}: must not carry third-party Discord app ID"
         );
-        // Settings hook matches Mangrove verbatim and sits right before env.txt with no VICTORY_* after.
+        // Settings hook matches Mangrove verbatim (except the comment naming Hotline.exe) and sits right before env.txt with no VICTORY_* after.
         let (at, got_hook) = block(text);
-        assert_eq!(got_hook, want_hook, "{name}: settings hook differs from Play-mangrove.cmd");
+        assert_eq!(
+            got_hook[0],
+            want_hook[0].replace("(Mangrove.exe)", "(Hotline.exe)"),
+            "{name}: settings hook header differs from Play-mangrove.cmd"
+        );
+        assert_eq!(
+            &got_hook[1..],
+            &want_hook[1..],
+            "{name}: settings hook body differs from Play-mangrove.cmd"
+        );
         let lines: Vec<&str> = text.lines().collect();
         let after = at + got_hook.len();
         assert_eq!(lines[after], ENV_LINE, "{name}: hook must sit directly before env.txt");

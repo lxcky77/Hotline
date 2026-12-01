@@ -1,18 +1,51 @@
 # NVIDIA 24 GB+ (RTX 3090 / 4090 / 5090)
 # status: untested
 #
-# For an NVIDIA card with 24 GB or more of its own memory (DXGI reports 20,000 MB or more).
-# Automatic applies this alone for a 3090, 5090 or a 4090 without the flagship's CPU, and
-# under rtx4090-13900k.txt for the flagship PC. The launcher's own defaults were judged on a
-# 16 GB card, so the room a 24 GB card has beyond them is only marked here as slots, each
-# waiting for a measured A/B (docs/HOW-WE-MEASURE.md); nothing is guessed live.
+# For an NVIDIA card with 24 GB or more of its own memory (DXGI reports 20,000 MB
+# or more). Automatic applies this alone for an RTX 3090, RTX 5090, or an RTX 4090
+# paired with a non-flagship CPU, and under rtx4090-13900k.txt for the flagship PC.
 #
-# DLSS Quality: the launcher's own mode, written out. Run Get-DLSS.cmd once for the files.
+# Promotes ONLY the GPU-generic 24 GB NVIDIA wins proven 100% crash-free on
+# RTX 4090 live A/B (docs/BENCHMARKS-RTX4090.md). Keeps VICTORY_OWN_CPUS=auto
+# because generic 24 GB rigs may use AMD or non-hybrid Intel CPUs. Remains marked
+# status: untested until verified across non-flagship 24 GB cards and CPUs.
+#
+# Safety invariant: presets are applied AFTER the launcher's rt safety lines, so
+# NO preset file ever sets VICTORY_LATE_WAIT_LISTS or VICTORY_UNIFIED_BACK
+# (enforced by automated tests).
+#
+# --- Promoted GPU-generic 24 GB NVIDIA wins ---
+#
+# Generic CPU placement (safe for AMD multi-CCD and non-hybrid Intel CPUs):
+VICTORY_OWN_CPUS=auto
+# Skip redundant descriptor view asks on hot paths:
+VICTORY_SKIP_VIEW_ASK=1
+# Placed buffer heaps for card, title, and Resizable BAR GPU_UPLOAD buffers:
+VICTORY_CARD_BUFFER_HEAPS=1
+VICTORY_TITLE_BUFFER_HEAPS=1
+VICTORY_WINDOWS_BAR_MB=3072
+VICTORY_BAR_BUFFER_HEAPS=1
+# Skip CPU write-watch scans on card-resident ranges:
+VICTORY_WATCH_SKIP_CARD=1
+# DLSS Super Resolution (Quality, Transformer Preset K via auto; run Get-DLSS.cmd
+# once for official NVIDIA Streamline files) plus FG snapshot and auto-rearm:
+VICTORY_DLSS=1
 VICTORY_DLSS_MODE=quality
+VICTORY_DLSS_PRESET=auto
+VICTORY_FRAMEGEN_SNAPSHOT=1
+VICTORY_FRAMEGEN_REARM=90
 #
-# Slots, commented out until measured on a 24 GB card:
-# Title buffers with a copy in the card's own memory (the 16 GB card holds about 1000 MB):
+# --- Opt-in experimental switches (OFF by default; uncomment in my-settings.txt to test) ---
+#
+# EXPERIMENTAL: Native DXR 1.1 hardware ray tracing (kept OFF by default due to an
+# intermittent 0x887A0005 during rapid cutscene TLAS transitions in lifted RayQuery).
+# VICTORY_HW_RT=1
+#
+# EXPERIMENTAL (RASTER MODE ONLY): Skip large copy-back in raster mode. Never
+# active when ray tracing is on.
+# VICTORY_WC_NO_BACK=2
+#
+# --- Untested future A/B slots (stay commented out until measured) ---
+#
+# Title buffers with a copy in the card's own memory (16 GB cards hold ~1000 MB):
 # VICTORY_CARD_BUFFERS_MB=2048
-# With Resizable BAR on and upload_heaps=true in the log's "host capabilities" line: title
-# memory windows from RAM into the card's memory (unexplained T-poses once, so not default):
-# VICTORY_WINDOWS_BAR_MB=3072

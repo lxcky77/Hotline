@@ -27,7 +27,21 @@ Rather than optimizing blindly for the lowest common denominator, Hotline follow
 | **Phase 1 — Flagship Rig** *(Active)* | **NVIDIA GeForce RTX 4090** (24 GB GDDR6X, 32 GB Resizable BAR, Ada Lovelace SM 8.9) + **Intel Core i9-13900K** (8 P-cores + 16 E-cores, 32 threads) + **64 GB DDR5-6000** | Maximize real-world frame pacing, ray-traced lighting throughput, and visual fidelity at **2560×1440, Series X + Ray Tracing ON** (`x rt`) with DLSS Super Resolution & optional Frame Generation 2x. |
 | **Phase 2 — All PC Setups** *(Built into Profile Architecture)* | **Every hardware tier:** NVIDIA 24 GB / 16 GB / 12 GB / 8 GB GPUs, 16 GB RAM systems, Intel hybrid & AMD multi-CCD CPUs, plus general Direct3D 12 GPUs | Generalize every proven Phase 1 engine win into offline auto-detected hardware profiles (`play-hotline/presets/`) so every user gets tuned, stable settings out of the box. |
 
-Read the full engineering plan in **[docs/ROADMAP.md](docs/ROADMAP.md)** and the profile matrix in **[docs/HARDWARE-PROFILES.md](docs/HARDWARE-PROFILES.md)**.
+Read the full engineering plan in **[docs/ROADMAP.md](docs/ROADMAP.md)**, the live flagship results in **[docs/BENCHMARKS-RTX4090.md](docs/BENCHMARKS-RTX4090.md)**, and the profile matrix in **[docs/HARDWARE-PROFILES.md](docs/HARDWARE-PROFILES.md)**.
+
+---
+
+## Measured RTX 4090 + i9-13900K Benchmarks (`v0.1.0-dev.1`)
+
+> Measured on **NVIDIA GeForce RTX 4090 (24 GB, ReBAR ON) + Intel Core i9-13900K + 64 GB DDR5-6000**, Windows 11 build 26300, NVIDIA Driver 621.14, Streamline 2.14.16. Full per-arm data, memory telemetry, and visual parity details live in **[docs/BENCHMARKS-RTX4090.md](docs/BENCHMARKS-RTX4090.md)**.
+
+| Configuration | Status | Median FPS (p90) | Frame / GPU Time | `ms / 1k draws` | Key Measured Impact |
+|---|---|---:|---:|---:|---|
+| **Series X + RT ON** — Warm SW-RT Control *(opts OFF, Arm A2)* | Baseline | `18.15` (`19.8`) | `55.15 ms` / `27.35 ms` | `37.07 ms` | `10.8 GB` shared non-local RAM, `29.4 GB` working set *(cold-cache Arm A: `10.9 fps` / `92.0 ms`, `52.5M` page faults)* |
+| **Series X + RT ON** — Wave 1 Engine *(Arm B)* | Foundation | `17.2` (`18.3`) | `58.2 ms` / `27.2 ms` | `40.60 ms` | Shared non-local RAM `10.8 -> 7.4–8.0 GB` (`-3.0 to -3.7 GB`), working set `25.4–27.1 GB`, `-72%` page faults vs cold control, `0` crashes |
+| **Series X + RT ON** — Wave 1 + DLSS Quality Preset K *(Arm D2)* | **Promoted Default** | **`20.0`** (**`21.9`**) | **`50.0 ms`** / **`22.6 ms`** | **`31.06 ms`** | **`-16.2%`** `ms/1k draws` vs warm control (**`-23.5%`** vs Wave 1 TAA), **`+16.3%` FPS** over Wave 1 TAA, `1,404` DLSS upscalings @ `1.06 ms` GPU, `0` crashes |
+| **Series X + RT ON** — Native DXR 1.1 HWRT *(Arms C & V3, `VICTORY_HW_RT=1`)* | Experimental Opt-In | **`23.5–23.8`** (**`25.6`**) | **`42.05–42.6 ms`** / **`17.7–19.0 ms`** | **`27.84–28.13 ms`** | **`-35%` GPU time**, `483 MB` BLAS VRAM, lossless 4K visual parity; kept opt-in due to intermittent `0x887A0005` during rapid cutscene TLAS transitions in lifted `RayQuery` tracing |
+| **Series X Raster** — Wave 1 Control -> `VICTORY_WC_NO_BACK=2` *(Arms E1 -> E2)* | Opt-In (Raster Only) | `28.7` -> **`34.0`** (`36.7`) | `34.8` -> **`29.4 ms`** (`13.0` -> **`8.9 ms`**) | `22.67` -> **`19.61 ms`** | Copy-back `13.3 -> 3.8 ms` (**`-71.4%`**), **`+18.5%` FPS**, `0` crashes |
 
 ---
 
@@ -37,7 +51,7 @@ Read the full engineering plan in **[docs/ROADMAP.md](docs/ROADMAP.md)** and the
   - Exploits **24 GB VRAM + Resizable BAR (`GPU_UPLOAD`)** with placed buffer heaps, free-list reuse, and RT write-hazard guards to move multi-gigabyte read-mostly buffers off PCIe shared memory (~13.7 GB/s) into local GDDR6X (~964 GB/s).
   - **Paired-Wave64 32-lane compute lowering** across all 21 targeted Wave64 instruction classes — engineered specifically for NVIDIA's 32-lane warp width without triggering Ada's 255-VGPR local-memory spill cliff.
   - **DXIL codegen & cache architecture:** content-addressed PSO caching, canonical static-sampler seeding (eliminating repeat-launch shadow/face corruption), dynamic constant-table trimming, and exact constant-trip loop bounds.
-  - **Hardware Ray Tracing track:** progressing toward native DXR 1.1 BLAS/TLAS builds and SM 6.5 `RayQuery` traversal on NVIDIA RT Cores.
+  - **Hardware Ray Tracing track:** native DXR 1.1 BLAS/TLAS builds and SM 6.5 `RayQuery` traversal on NVIDIA RT Cores available as experimental opt-in (`VICTORY_HW_RT=1`).
 
 - **Hybrid CPU Topology Scheduling**
   - Native Windows `EfficiencyClass` detection (`VICTORY_OWN_CPUS=hybrid`) built for Intel 12th/13th/14th-gen and Core Ultra hybrid CPUs — keeping latency-critical submit, send, and relay threads strictly on **P-cores** while moving pipeline compilation, background DirectStorage, and upload helpers onto **E-cores** (with zero process-wide default affinity traps, and full AMD dual-CCD support preserved).
@@ -122,6 +136,7 @@ play-hotline\Play-hotline.cmd
 | Document | Purpose |
 |---|---|
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Phase 1 (RTX 4090 + i9-13900K) milestones and Phase 2 (all PC setups) scaling plan |
+| [docs/BENCHMARKS-RTX4090.md](docs/BENCHMARKS-RTX4090.md) | Verified RTX 4090 + i9-13900K live A/B benchmark suite (`v0.1.0-dev.1`), memory telemetry, and HWRT soak findings |
 | [docs/HARDWARE-PROFILES.md](docs/HARDWARE-PROFILES.md) | Offline DXGI/CPU detection, preset tiers (`play-hotline/presets/`), and safety invariants |
 | [docs/HOW-WE-MEASURE.md](docs/HOW-WE-MEASURE.md) | Reproducible A/B benchmarking methodology |
 | [docs/BUILDING-AND-TESTING.md](docs/BUILDING-AND-TESTING.md) | Prerequisites, Cargo build commands, offline test matrix, and switch/golden maintenance |
