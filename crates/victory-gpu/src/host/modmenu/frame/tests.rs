@@ -613,3 +613,20 @@ fn the_search_chip_is_dropped_where_it_would_cut_the_label() {
     let plain = texts(&layout(&samples::view(p), &b, size)).join("|");
     assert!(plain.contains("Lists in front of the first one"), "{plain}");
 }
+
+/// Regression test: `Drawer::record` must never retain COM references to
+/// swap-chain back buffers via `list.keep(back)`, and `Drawer::resizing()`
+/// must stay wired before `ResizeBuffers`.
+#[test]
+fn the_drawer_never_retains_back_buffers_across_resize() {
+    let drawer = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/host/modmenu/frame/drawer.rs")).unwrap();
+    let code_lines: Vec<&str> = drawer.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+    assert!(
+        !code_lines.iter().any(|l| l.contains("keep(back)") || l.contains("keep(&back)")),
+        "Drawer::record must not keep swap-chain back buffers (breaks ResizeBuffers)"
+    );
+    assert!(drawer.contains("pub(crate) fn resizing(&mut self)"), "Drawer::resizing must exist");
+    let mut d = drawer::Drawer::new();
+    d.resizing();
+    assert_eq!(d.resources(), 0);
+}

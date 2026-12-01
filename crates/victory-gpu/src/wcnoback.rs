@@ -307,7 +307,7 @@ pub(crate) fn memory_gone(at: usize, end: usize) {
 /// by `crate::host`, whose lines the launchers' log keeps).
 pub(crate) fn line(frames: f64) -> Option<String> {
     let [left, bytes, below, refused, changed, sent] = LINE.each_ref().map(|n| n.swap(0, Relaxed));
-    if !on() && left + below + refused + changed + sent == 0 {
+    if !on() && !upstream() && left + below + refused + changed + sent == 0 {
         return None;
     }
     let t = TOTAL.each_ref().map(|n| n.load(Relaxed));

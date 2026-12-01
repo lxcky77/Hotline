@@ -189,7 +189,9 @@ impl Drawer {
         };
         let list = &self.lists[slot].0;
         list.reset();
-        list.keep(back);
+        // Do not call `list.keep(back)`: the swap chain owns back buffers until
+        // `ResizeBuffers` (which always calls `settle_now(WHY_SYNC)` first), and
+        // retaining COM references in `HostList::deferred` breaks `ResizeBuffers`.
         let painter = self.painter.as_mut()?;
         let newest = self.lists.iter().map(|(_, flown)| *flown).max().unwrap_or(0);
         let recorded = self.made.record(painter, &list.list, slot, back, size, (generation, &view), &baked, (finished, newest));
@@ -212,6 +214,21 @@ impl Drawer {
     /// The list flew as submission `flown` (not waited for).
     pub(crate) fn flew(&mut self, slot: usize, flown: u64) {
         self.lists[slot].1 = flown;
+    }
+
+    /// Releases any deferred references held on menu command lists before
+    /// `IDXGISwapChain::ResizeBuffers`. The caller must have settled all
+    /// in-flight submissions (`settle_now(WHY_SYNC)`) first.
+    pub(crate) fn resizing(&mut self) {
+        if self.quiet {
+            self.lists.clear();
+            return;
+        }
+        for (list, flown) in &mut self.lists {
+            list.reset();
+            list.close();
+            *flown = 0;
+        }
     }
 
     /// Cost of running it, for the frame line.
