@@ -16,6 +16,8 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    // Our own vector art (docs/art/); an embedded raster fails the encoded-run check.
+    "svg",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -236,6 +238,16 @@ mod tests {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\">\
+                    <circle cx=\"8\" cy=\"8\" r=\"7\"/></svg>\n";
+        assert!(check("docs/art/icon.svg", svg).is_empty());
+    }
+
+    #[test]
+    fn rejects_a_raster_embedded_in_svg() {
+        let png = "iVBORw0KGgo".repeat(60);
+        let svg = format!("<svg><image href=\"data:image/png;base64,{png}\"/></svg>\n");
+        assert!(!check("docs/art/shot.svg", svg.as_bytes()).is_empty());
     }
 
     #[test]
