@@ -222,6 +222,9 @@ const ID_T_PRESET: i32 = 137;
 const ID_T_APPLIED: i32 = 138;
 /// "Warm up first", beside the note that this setup has made no pipelines yet.
 const ID_WARM: i32 = 139;
+const ID_MOTION_BLUR: i32 = 140;
+const ID_BLUR_NOTE: i32 = 141;
+const BLUR_STATUS: &str = "X tested. S: same shader, visuals untested.";
 /// Preset rows (one radio group): Automatic, then one per listed preset file.
 const ID_ROW0: i32 = 150;
 const ID_ROW_LAST: i32 = ID_ROW0 + MAX_SHOWN as i32;
@@ -282,6 +285,7 @@ struct Running {
 
 /// What PLAY applies on top of the chosen .cmd, from the preset choice.
 struct Effective {
+    blur_warning: Option<&'static str>,
     /// The presets applied, in order.
     ids: Vec<String>,
     memory: Memory,
@@ -670,7 +674,9 @@ impl App {
             skipped.extend(my.skipped.iter().cloned());
         }
         let memory = presets::launcher(used);
-        Effective { ids, memory, merged: presets::merge(&sources, console), skipped, missing }
+        let mut merged = presets::merge(&sources, console);
+        let blur_warning = merged.motion_blur(checked(self.hwnd, ID_MOTION_BLUR));
+        Effective { ids, memory, merged, skipped, missing, blur_warning }
     }
 
     /// Read the preset files and my-settings.txt again (they may have been edited).
@@ -798,10 +804,12 @@ impl App {
             enable(h, id, !running);
         }
         enable(h, ID_FG, fg_ok && !running);
+        enable(h, ID_MOTION_BLUR, !running);
         enable(h, ID_FASTCOPY, !c.rt && !running);
 
         let c = self.choices();
         let eff = self.effective(c.console);
+        set_text(h, ID_BLUR_NOTE, eff.blur_warning.unwrap_or(BLUR_STATUS));
         self.show_presets(&eff);
         set_text(h, ID_RUNS, &format!("Runs: {}  + {} settings", c.command_line(), eff.merged.count()));
         let title = text.as_deref().and_then(cmdfile::title_exe).unwrap_or("the title");
@@ -947,7 +955,7 @@ impl App {
         c.fastcopy = self.fastcopy_user.get();
         c.memory = Memory::Normal;
         let preset = self.selected().unwrap_or_else(|| store::AUTO.to_string());
-        let s = store::Saved { game_dir: self.game_dir_field(), choices: c, preset };
+        let s = store::Saved { game_dir: self.game_dir_field(), choices: c, preset, disable_motion_blur: !checked(self.hwnd, ID_MOTION_BLUR) };
         let _ = std::fs::write(self.bvh_runs().join(SETTINGS_FILE), store::to_text(&s));
     }
 
@@ -963,6 +971,7 @@ impl App {
         set_check(h, ID_UNCAP, !c.fps30);
         set_check(h, ID_30, c.fps30);
         set_check(h, ID_FG, c.fg);
+        set_check(h, ID_MOTION_BLUR, !s.disable_motion_blur);
         self.fastcopy_user.set(c.fastcopy);
         set_check(h, ID_FASTCOPY, c.fastcopy);
     }
@@ -1197,7 +1206,7 @@ impl App {
                 self.fastcopy_user.set(checked(self.hwnd, ID_FASTCOPY));
                 self.refresh();
             }
-            (ID_S | ID_X | ID_FG | ID_RT | ID_UNCAP | ID_30 | ID_ROW0..=ID_ROW_LAST, BN_CLICKED) => self.refresh(),
+            (ID_S | ID_X | ID_FG | ID_RT | ID_MOTION_BLUR | ID_UNCAP | ID_30 | ID_ROW0..=ID_ROW_LAST, BN_CLICKED) => self.refresh(),
             (ID_EDIT_MY, BN_CLICKED) => self.edit_my(),
             (ID_OPEN_PRESETS, BN_CLICKED) => self.open_presets(),
             (ID_APPLIED, LBN_SETFOCUS | LBN_KILLFOCUS) => {
@@ -1353,7 +1362,7 @@ impl App {
             ID_STOP => Kind::Danger,
             ID_OPEN => Kind::Ghost,
             ID_BROWSE | ID_EDIT_MY | ID_OPEN_PRESETS | ID_WARM => Kind::Secondary,
-            ID_FG | ID_RT | ID_FASTCOPY => Kind::Toggle,
+            ID_FG | ID_RT | ID_FASTCOPY | ID_MOTION_BLUR => Kind::Toggle,
             ID_ROW0..=ID_ROW_LAST => Kind::Choice,
             _ => return self.ui.segs.iter().find(|s| s.0 == id).map(|s| Kind::Segment(s.1)),
         })
@@ -1770,7 +1779,9 @@ fn build_controls(l: &Layout, rows: &[String]) -> (i32, i32, i32, i32) {
     let list_box = build_preset_card(l, rows);
 
     let py = CARD_PICTURE.1;
-    l.stat(ID_T_PICTURE, "Picture", 32, py + 10, 300, 18);
+    l.stat(ID_T_PICTURE, "Picture", 32, py + 10, 100, 18);
+    l.toggle(ID_MOTION_BLUR, "Motion blur", 144, py + 1, 196, 30);
+    l.stat(ID_BLUR_NOTE, BLUR_STATUS, 350, py + 2, 338, 28);
     l.toggle(ID_FG, "Frame generation (2x)", 24, py + 30, 352, 40);
     l.toggle(ID_RT, RT_TEXT, 24, py + 70, 352, 40);
     l.toggle(ID_FASTCOPY, FASTCOPY_TEXT, 24, py + 110, 352, 40);

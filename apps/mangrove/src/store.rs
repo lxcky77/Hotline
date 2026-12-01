@@ -8,6 +8,7 @@ pub const AUTO: &str = "auto";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
+    pub disable_motion_blur: bool,
     /// Empty = `game\` beside play-coolfox\ (the .cmd default).
     pub game_dir: String,
     /// The launcher (`choices.memory`) follows the preset and is not saved.
@@ -18,7 +19,7 @@ pub struct Saved {
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { game_dir: String::new(), choices: Choices::default(), preset: AUTO.to_string() }
+        Saved { disable_motion_blur: false, game_dir: String::new(), choices: Choices::default(), preset: AUTO.to_string() }
     }
 }
 
@@ -27,7 +28,7 @@ pub fn to_text(s: &Saved) -> String {
     let b = |v: bool| if v { "1" } else { "0" };
     format!(
         "# Mangrove launcher settings (written by the launcher window)\r\n\
-game_dir={}\r\nconsole={}\r\npreset={}\r\nrt={}\r\nfps30={}\r\nfastcopy={}\r\nfg={}\r\n",
+game_dir={}\r\nconsole={}\r\npreset={}\r\nrt={}\r\nfps30={}\r\nfastcopy={}\r\nfg={}\r\ndisable_motion_blur={}\r\n",
         s.game_dir,
         match c.console {
             Console::S => "s",
@@ -38,6 +39,7 @@ game_dir={}\r\nconsole={}\r\npreset={}\r\nrt={}\r\nfps30={}\r\nfastcopy={}\r\nfg
         b(c.fps30),
         b(c.fastcopy),
         b(c.fg),
+        b(s.disable_motion_blur),
     )
 }
 
@@ -67,6 +69,7 @@ pub fn from_text(text: &str) -> Saved {
             "fps30" => s.choices.fps30 = on,
             "fastcopy" => s.choices.fastcopy = on,
             "fg" => s.choices.fg = on,
+            "disable_motion_blur" => s.disable_motion_blur = on,
             _ => {}
         }
     }
@@ -104,6 +107,7 @@ mod tests {
         ] {
             for preset in [AUTO, "8gb-card", "my_own.2"] {
                 let s = Saved {
+                    disable_motion_blur: true,
                     game_dir: dir.to_string(),
                     choices: Choices {
                         console: Console::X,

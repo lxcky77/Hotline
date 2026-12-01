@@ -391,7 +391,160 @@ pub struct Merged {
     pub groups: Vec<Group>,
 }
 
+#[cfg(test)]
+mod blur_toggle_tests {
+    use super::*;
+    const KEY: &str = "VICTORY_ZERO_VIEW";
+    const EXACT: &str = "6318f669e4f17d65:s1+80";
+
+    fn preset(rule: &str) -> Merged {
+        Merged {
+            groups: vec![Group {
+                label: "My settings".into(),
+                lines: vec![
+                    (KEY.into(), rule.into()),
+                    ("VICTORY_FRAMEGEN".into(), "0".into()),
+                ],
+                ..Default::default()
+            }],
+        }
+    }
+
+    #[test]
+    fn blur_on_keeps_exact_preset_rule_and_warns() {
+        for rule in [EXACT, "abc:s2+88,6318F669E4F17D65:S01+080"] {
+            let mut m = preset(rule);
+            let original = m.clone();
+            assert!(m.motion_blur(true).is_some());
+            assert_eq!(m, original);
+        }
+    }
+
+    #[test]
+    fn broader_rule_covers_off_without_an_extra_rule() {
+        let mut m = preset("abc:s2+88,6318:s1+80");
+        let original = m.clone();
+        assert_eq!(m.motion_blur(false), None);
+        assert_eq!(m, original);
+    }
+
+    #[test]
+    fn broader_rule_warns_on_but_does_not_modify_output() {
+        let mut m = preset("abc:s2+88,6318:s1+80");
+        let original = m.clone();
+        assert!(m.motion_blur(true).is_some());
+        assert_eq!(m, original);
+    }
+
+    #[test]
+    fn off_does_not_duplicate_exact_or_change_fg() {
+        let mut m = preset("abc:s2+88");
+        for _ in 0..2 {
+            assert_eq!(m.motion_blur(false), None);
+        }
+        assert_eq!(
+            m.lines(),
+            [
+                (KEY, "abc:s2+88,6318f669e4f17d65:s1+80"),
+                ("VICTORY_FRAMEGEN", "0")
+            ]
+        );
+    }
+
+    #[test]
+    fn fresh_merge_restores_selected_console_settings_on_off_on() {
+        let sources = [Source {
+            label: "User".into(),
+            settings: [(Console::S, "aaa:s0+8"), (Console::X, "bbb:s0+8")]
+                .map(|(console, value)| Setting {
+                    name: KEY.into(),
+                    value: value.into(),
+                    console: Some(console),
+                })
+                .into(),
+        }];
+        for (console, rule) in [(Console::S, "aaa:s0+8"), (Console::X, "bbb:s0+8")] {
+            for on in [true, false, true] {
+                let mut m = merge(&sources, console);
+                assert_eq!(m.motion_blur(on), None);
+                let expected = if on {
+                    rule.to_owned()
+                } else {
+                    format!("{rule},{EXACT}")
+                };
+                assert_eq!(m.lines(), [(KEY, expected.as_str())]);
+            }
+        }
+    }
+
+    #[test]
+    fn default_and_unset_are_not_preset_conflicts() {
+        for mut m in [Merged::default(), preset("")] {
+            let before = m.clone();
+            assert_eq!(m.motion_blur(true), None);
+            assert_eq!(m, before);
+            assert_eq!(m.motion_blur(false), None);
+            assert!(m.lines().contains(&(KEY, EXACT)));
+        }
+    }
+
+    #[test]
+    fn empty_hash_is_not_a_conflict() {
+        let mut m = preset(":s1+80");
+        let original = m.clone();
+        assert_eq!(m.motion_blur(true), None);
+        assert_eq!(m, original);
+        assert_eq!(m.motion_blur(false), None);
+        assert_eq!(m.lines()[0], (KEY, ":s1+80,6318f669e4f17d65:s1+80"));
+    }
+}
+
 impl Merged {
+    /// Apply to a fresh preset merge for this launch. On never edits a preset:
+    /// it reports a non-blocking warning if the renderer would still zero the layer.
+    pub fn motion_blur(&mut self, enabled: bool) -> Option<&'static str> {
+        const KEY: &str = "VICTORY_ZERO_VIEW";
+        const HASH: &str = "6318f669e4f17d65";
+        const TARGET: &str = "6318f669e4f17d65:s1+80";
+        let existing = self
+            .groups
+            .iter_mut()
+            .flat_map(|g| &mut g.lines)
+            .find(|(key, _)| key == KEY);
+        if let Some((_, value)) = existing {
+            // Match the renderer's nonempty hash prefix and numeric slot/offset.
+            let covered = value.split(',').any(|entry| {
+                let lower = entry.trim().to_ascii_lowercase();
+                let Some((hash, addr)) = lower.split_once(":s") else {
+                    return false;
+                };
+                let Some((slot, word)) = addr.split_once('+') else {
+                    return false;
+                };
+                !hash.is_empty()
+                    && HASH.starts_with(hash)
+                    && slot.parse::<u8>() == Ok(1)
+                    && word.parse::<u32>() == Ok(80)
+            });
+            if covered {
+                return enabled.then_some("Preset disables motion blur; its rule is kept.");
+            }
+            if !enabled {
+                if !value.is_empty() && !value.ends_with(',') {
+                    value.push(',');
+                }
+                value.push_str(TARGET);
+            }
+        } else if !enabled {
+            self.groups.push(Group {
+                label: "Picture: Motion blur".into(),
+                lines: vec![(KEY.into(), TARGET.into())],
+                ..Default::default()
+            });
+        }
+        None
+    }
+
     /// Settings that will be applied (each name once).
     pub fn count(&self) -> usize {
         self.groups.iter().map(|g| g.lines.len()).sum()
