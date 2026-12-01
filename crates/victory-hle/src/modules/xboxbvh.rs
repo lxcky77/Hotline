@@ -22,17 +22,18 @@ use crate::{HleExport, HleModule};
 
 /// `XboxBvhBuilder::XboxBvhBuilder(ID3D12Device11*, bool)`.
 /// Object size in `XboxBvhBuilder.dll` is 24 bytes (`[usize; 3]`).
-/// MSVC x64 constructor ABI returns `this`.
+/// MSVC x64 constructor ABI returns `this`. The title's `bool` is taken as the
+/// byte it is: a Rust `bool` must be 0 or 1.
 extern "system" fn ctor(
     this: *mut [usize; 3],
     _device: This,
-    rehydrate_only: bool,
+    rehydrate_only: u8,
 ) -> *mut [usize; 3] {
     if !this.is_null() {
         // SAFETY: title allocates the 24-byte XboxBvhBuilder object.
         unsafe { *this = [0, 0, 0] };
     }
-    tracing::info!(rehydrate_only, "HLE XboxBvhBuilder constructed (hardware DXR 1.1)");
+    tracing::info!(rehydrate_only = rehydrate_only != 0, "HLE XboxBvhBuilder constructed (hardware DXR 1.1)");
     this
 }
 
@@ -45,7 +46,7 @@ extern "system" fn dtor(this: *mut [usize; 3]) {
 }
 
 /// `XboxBvhBuilder::Set64BitMortonCodes(bool)`.
-extern "system" fn set_64bit_morton(_this: *mut c_void, _enable: bool) {}
+extern "system" fn set_64bit_morton(_this: *mut c_void, _enable: u8) {}
 
 /// `XboxBvhBuilder::GetRaytracingAccelerationStructurePrebuildInfo(...)`.
 extern "system" fn get_prebuild_info(
@@ -207,7 +208,11 @@ mod tests {
     #[test]
     fn the_builder_object_is_the_titles_24_bytes_and_null_arguments_are_refused() {
         let mut object = [1usize; 3];
-        assert_eq!(ctor(&mut object, std::ptr::null(), true), &raw mut object);
+        assert_eq!(ctor(&mut object, std::ptr::null(), 1), &raw mut object);
+        assert_eq!(object, [0; 3]);
+        // (Any byte is a `bool` of the title's.)
+        assert_eq!(ctor(&mut object, std::ptr::null(), 0xFF), &raw mut object);
+        set_64bit_morton(object.as_mut_ptr().cast(), 0xFF);
         assert_eq!(object, [0; 3]);
         object = [2; 3];
         dtor(&mut object);

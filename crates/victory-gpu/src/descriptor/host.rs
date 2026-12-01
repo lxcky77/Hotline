@@ -2974,6 +2974,7 @@ impl HostHeap {
                 let why = crate::neutral::counting().then(|| stand_in_why(shown, old.as_ref(), &view));
                 self.quick_is(index, 0);
                 self.made.set(index, 0);
+                self.note_tlas_slot(index, None);
                 let kept = neutral_for(&view, self.at(index));
                 self.put(index);
                 self.clear_twin(index);
@@ -3154,6 +3155,7 @@ impl HostHeap {
                 self.quick_is(index, 0);
                 self.clear_twin(index);
                 self.made.set(index, key);
+                self.note_tlas_slot(index, None);
                 self.keep(index, kept);
                 (true, stale)
             } else {
@@ -3218,6 +3220,7 @@ impl HostHeap {
                 let was = shown;
                 self.quick_is(f.index, 0);
                 self.made.set(f.index, f.key);
+                self.note_tlas_slot(f.index, None);
                 self.keep(f.index, kept);
                 #[cfg(feature = "diagnostics")]
                 if f.late.is_some() && was != 0 {
@@ -3265,6 +3268,7 @@ impl HostHeap {
     /// made: a null view of the kind it held. Under its lock ([`Made`]).
     fn unmake(&self, index: u32) {
         self.quick_is(index, 0);
+        self.note_tlas_slot(index, None);
         let Some(key) = self.made.get(index) else {
             return;
         };
@@ -4254,7 +4258,9 @@ impl HostHeap {
     }
 
     /// Notes (or forgets) a slot holding a ray-tracing structure's view, for
-    /// [`HostHeap::refresh_tlas`]. Only with hardware ray tracing.
+    /// [`HostHeap::refresh_tlas`]. Only with hardware ray tracing. Under the
+    /// slot's lock ([`Made`]), by everyone who makes a title slot anew: one
+    /// left noted is made a structure's view again over what it shows since.
     fn note_tlas_slot(&self, index: u32, console_va: Option<u64>) {
         use std::sync::atomic::Ordering::{Acquire, Release};
         if let Some(va) = console_va.filter(|_| crate::hwrt::active()) {
@@ -6218,6 +6224,67 @@ mod tests {
         });
         assert!(!heap.show_later(1, handle), "nothing to show later for an older record");
         assert_eq!(heap.made.get(1), Some(key(newer)), "older {:#x}, newer {:#x}", key(older), key(newer));
+    }
+
+    /// A slot that held a ray-tracing structure's view and is made anew or
+    /// null by any of the texture paths is no structure's any more: a build of
+    /// that structure leaves it as it is.
+    #[test]
+    fn a_slot_made_anew_is_not_made_a_structures_view_again() {
+        let Some(host) = host() else { return };
+        let Some(heap) = HostHeap::new(false, 8) else { return };
+        let Some((buffer, _)) = host.upload_buffer(1 << 16) else { return };
+        // SAFETY: a live buffer.
+        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+        const VA: u64 = 0x7700_0100_0000;
+        let heap: &'static HostHeap = Box::leak(Box::new(heap));
+        let record = |n: u64| {
+            let [i, generation] = super::super::constant_words(gpu + n * 256, 256).expect("a constant view's words");
+            let slot: &'static mut [u32; 3] = Box::leak(Box::new([VIEW_TAG, i, generation]));
+            (std::ptr::from_mut(slot) as u64, u64::from(generation) << 32 | u64::from(i))
+        };
+        // As `note_tlas_slot` does with hardware ray tracing on.
+        let held = |index: u32| {
+            heap.tlas_slots.lock().unwrap().insert(index, VA);
+            heap.has_tlas_slots.store(true, std::sync::atomic::Ordering::Release);
+        };
+        let free = |index: u32, how: &str| {
+            assert!(!heap.tlas_slots.lock().unwrap().contains_key(&index), "{how}");
+            assert!(!heap.has_tlas_slots.load(std::sync::atomic::Ordering::Acquire), "{how}: the last one");
+            let was = heap.slot_bytes(index);
+            heap.refresh_tlas(VA, gpu, &buffer);
+            assert_eq!(heap.slot_bytes(index), was, "{how}: written by a build");
+        };
+
+        let (handle, key) = record(0);
+        heap.mirror(1, handle, true);
+        assert_eq!(heap.made.get(1), Some(key));
+        held(1);
+        {
+            let _made = heap.made.lock(1);
+            heap.unmake(1);
+        }
+        free(1, "unmake");
+
+        let (handle, key) = record(1);
+        held(2);
+        assert!(heap.publish_uploaded_slot(2, handle, key));
+        free(2, "publish_uploaded_slot");
+
+        // (Nothing shown before: the neutral texture, or a null view.)
+        let (handle, _) = record(2);
+        held(3);
+        assert!(heap.show_later(3, handle));
+        free(3, "show_later");
+
+        let (handle, key) = record(3);
+        held(4);
+        let late = Some(crate::frame::current());
+        let heap_at = std::ptr::from_ref(heap) as usize;
+        FLIPS.lock().unwrap_or_else(|e| e.into_inner()).push(Flip { after: 0, heap: heap_at, index: 4, handle, key, late });
+        assert_eq!(heap.texture_slots_flip(), 1);
+        assert_eq!(heap.made.get(4), Some(key));
+        free(4, "texture_slots_flip");
     }
 
     /// A view of a host copy that begins at a later level shows the same

@@ -258,7 +258,7 @@ unsafe fn read_geometries(inputs: &XboxBuildInputs) -> Vec<OwnedGeometry> {
     for i in 0..n {
         let g = if inputs.descs_layout == 1 {
             // SAFETY: ARRAY_OF_POINTERS layout.
-            let ptr = unsafe { *(inputs.descs as *const *const XboxGeometryDesc).add(i) };
+            let ptr = unsafe { (inputs.descs as *const *const XboxGeometryDesc).add(i).read_unaligned() };
             if ptr.is_null() {
                 nulls.push(out.len());
                 out.push(OwnedGeometry::Triangles {
@@ -789,10 +789,23 @@ impl<T> LeasePool<T> {
     }
 }
 
+/// Which of the manager's pools a piece is of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LeaseKind {
+    /// Scratch, instances and sanitised copies.
+    Work,
+    /// The TLASes' marks (`g_used`), which the remap sets and nothing clears:
+    /// pieces of their own, so that what one holds is zeros (as made) or the
+    /// stamps of earlier TLASes, never another use's small integers taken for
+    /// this one's stamp.
+    Marks,
+}
+
 /// A piece of [`LeasePool`] that a list holds until it is reset.
 struct Lease {
     buffer: Option<ID3D12Resource>,
     bucket: u64,
+    kind: LeaseKind,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -802,7 +815,7 @@ impl Drop for Lease {
     fn drop(&mut self) {
         let Some(buffer) = self.buffer.take() else { return };
         let over = match manager() {
-            Some(mgr) => mgr.leases.lock().unwrap_or_else(|e| e.into_inner()).give(self.bucket, buffer),
+            Some(mgr) => mgr.pool_of(self.kind).lock().unwrap_or_else(|e| e.into_inner()).give(self.bucket, buffer),
             None => Some(buffer),
         };
         if let Some(buffer) = over {
@@ -1149,6 +1162,9 @@ struct Work {
     /// (`NON_PIXEL_SHADER_RESOURCE`) before them, unordered access again
     /// after.
     touched: Vec<ID3D12Resource>,
+    /// The writes before this batch were made visible to its sanitising
+    /// copies ([`HwRtManager::writes_visible`]).
+    visible: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1692,6 +1708,12 @@ struct HostAs {
     refs: Mutex<Option<Arc<BlasRefs>>>,
     /// A BLAS: its bytes in the budget's ledger ([`BlasMemory`]).
     memory: Option<Arc<BlasMemory>>,
+    /// A copy of it was made ([`HwRtManager::execute_copy`]: another console
+    /// address shares it): a TLAS is not built in place any more. (Not the
+    /// count of its holders: the lists that build and trace one hold it too.)
+    copied: std::sync::atomic::AtomicBool,
+    /// The recording ([`HostList::epoch`]) that held it last (`tlas_gpu_va`).
+    held_in: AtomicU64,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -1766,6 +1788,8 @@ struct HwRtManager {
     /// cannot be given is built from, inactive, in its place.
     inactive: ID3D12Resource,
     leases: Mutex<LeasePool<ID3D12Resource>>,
+    /// The TLASes' marks on the card, and nothing else ([`LeaseKind::Marks`]).
+    marks: Mutex<LeasePool<ID3D12Resource>>,
     empty_tlas: Arc<HostAs>,
     as_map: RwLock<HashMap<u64, Arc<HostAs>>>,
     /// Monotonically incremented whenever a BLAS `console_va -> host_va`
@@ -1791,12 +1815,12 @@ struct HwRtManager {
     readbacks: Mutex<LeasePool<ID3D12Resource>>,
     /// The BLAS budget in bytes and the frame it was looked at.
     blas_budget: Mutex<(u64, u64)>,
-    /// Every title address the books above are keyed by, put in before them
-    /// ([`HwRtManager::note_key`]): the title unmaps thousands of pages a
+    /// Every title address the books above are keyed by, put in with them, under
+    /// their locks ([`HwRtManager::note_key`]): the title unmaps thousands of pages a
     /// second while it streams, and walking the books at each of them, on the
     /// thread that changes its memory, cost more than the rest of the unmapping
-    /// ([`title_memory_freed`] looks here first). Taken alone, never over
-    /// another lock.
+    /// ([`title_memory_freed`] looks here first). Last in the lock order: taken
+    /// over the books', never another lock over it.
     keyed: Mutex<std::collections::BTreeSet<u64>>,
 }
 
@@ -1903,7 +1927,10 @@ pub(crate) fn report_line(frames: f64) {
         s(14) >> 20,
     );
     let z = |i: usize| SANITY[i].load(Ordering::Relaxed);
-    let spare = mgr.leases.lock().unwrap_or_else(|e| e.into_inner()).free_bytes;
+    let spare: u64 = [LeaseKind::Work, LeaseKind::Marks]
+        .map(|kind| mgr.pool_of(kind).lock().unwrap_or_else(|e| e.into_inner()).free_bytes)
+        .iter()
+        .sum();
     tracing::info!(
         "hardware RT inputs: index buffers clamped on the card {}, vertex buffers sanitised {}, geometries \
          given inactive in their place {}, with indices past their vertex count {}; build memory pieces made {} \
@@ -2151,6 +2178,7 @@ impl HwRtManager {
             copy_vb_pso,
             inactive,
             leases: Mutex::new(LeasePool::new()),
+            marks: Mutex::new(LeasePool::new()),
             empty_tlas,
             as_map: RwLock::new(HashMap::new()),
             as_map_version: AtomicU64::new(1),
@@ -2170,7 +2198,11 @@ impl HwRtManager {
         })
     }
 
-    /// The books are about to hold something keyed by title address `va`.
+    /// A book is about to hold something keyed by title address `va`. Under
+    /// that book's write lock: noted before it, [`forget_range`] may take the
+    /// key away and look through the book before the thing is put in, which
+    /// then stays for good. [`forget_range`] lets `keyed` go before it takes
+    /// any book, so nothing is ever locked under it.
     fn note_key(&self, va: u64) {
         self.keyed.lock().unwrap_or_else(|e| e.into_inner()).insert(va);
     }
@@ -2247,6 +2279,8 @@ impl HwRtManager {
             num_descs: 0,
             refs: Mutex::new(None),
             memory: None,
+            copied: std::sync::atomic::AtomicBool::new(false),
+            held_in: AtomicU64::new(0),
         }))
     }
 
@@ -2255,8 +2289,21 @@ impl HwRtManager {
     /// `list` uses until it is reset after its last execution
     /// ([`LeasePool`]): its buffer and its GPU address.
     fn lease(&self, list: &HostList, bytes: u64) -> Option<(ID3D12Resource, u64)> {
+        self.lease_of(LeaseKind::Work, list, bytes)
+    }
+
+    /// The pool of the pieces of `kind`.
+    fn pool_of(&self, kind: LeaseKind) -> &Mutex<LeasePool<ID3D12Resource>> {
+        match kind {
+            LeaseKind::Work => &self.leases,
+            LeaseKind::Marks => &self.marks,
+        }
+    }
+
+    /// [`HwRtManager::lease`] of a piece of `kind`.
+    fn lease_of(&self, kind: LeaseKind, list: &HostList, bytes: u64) -> Option<(ID3D12Resource, u64)> {
         let bucket = LeasePool::<ID3D12Resource>::bucket(bytes);
-        let spare = self.leases.lock().unwrap_or_else(|e| e.into_inner()).take(bucket);
+        let spare = self.pool_of(kind).lock().unwrap_or_else(|e| e.into_inner()).take(bucket);
         let buffer = match spare {
             Some(buffer) => buffer,
             None => {
@@ -2274,7 +2321,7 @@ impl HwRtManager {
         };
         // SAFETY: live resource.
         let gpu_va = unsafe { buffer.GetGPUVirtualAddress() };
-        list.hold(Box::new(Lease { buffer: Some(buffer.clone()), bucket }));
+        list.hold(Box::new(Lease { buffer: Some(buffer.clone()), bucket, kind }));
         Some((buffer, gpu_va))
     }
 
@@ -2404,6 +2451,19 @@ impl HwRtManager {
         work.touched.push(buffer);
         Some(va)
     }
+
+    /// Before a batch's first sanitising copy: what the title's compute wrote
+    /// (skinned vertices, indices) is there when the copies read it. (The
+    /// builds' own barrier, in `flush_blas_waves`, comes after them.)
+    fn writes_visible(&self, list4: &ID3D12GraphicsCommandList4, work: &mut Work) {
+        if std::mem::replace(&mut work.visible, true) {
+            return;
+        }
+        let barrier = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
+        // SAFETY: open list.
+        unsafe { list4.ResourceBarrier(&[barrier]) };
+    }
+
     /// One of `SANITIZE_HLSL`'s copies: `count` threads from `src` (any
     /// 4-byte aligned card address) to `dst` (16-byte aligned).
     #[allow(clippy::too_many_arguments)]
@@ -2469,7 +2529,8 @@ impl HwRtManager {
 
     /// Allocates or reuses a `HostAs` buffer for `console_va`.
     /// Never overwrites a buffer shared with a compacted/cloned copy
-    /// (`Arc::strong_count > 1`).
+    /// (a BLAS: `Arc::strong_count > 1`; a TLAS: [`HostAs::copied`], as lists
+    /// hold it while its builds and traces are in flight).
     #[allow(clippy::too_many_arguments)]
     fn alloc_or_reuse_as(
         &self,
@@ -2489,13 +2550,16 @@ impl HwRtManager {
             if let Some(existing) = map.get(&console_va)
                 && existing.kind == kind
                 && existing.size >= need
-                && (kind == AsKind::Tlas
-                    || (existing.allow_update == allow_update
+                && if kind == AsKind::Tlas {
+                    !existing.copied.load(Ordering::Relaxed)
+                } else {
+                    existing.allow_update == allow_update
                         && existing.base_flags == base_flags
                         && existing.update_scratch == update_scratch
                         && existing.num_descs == num_descs
-                        && existing.geom_keys == geom_keys))
-                && Arc::strong_count(existing) == 1
+                        && existing.geom_keys == geom_keys
+                        && Arc::strong_count(existing) == 1
+                }
             {
                 return Some(existing.clone());
             }
@@ -2529,10 +2593,12 @@ impl HwRtManager {
             num_descs,
             refs: Mutex::new(None),
             memory: (kind == AsKind::Blas).then(|| Arc::new(BlasMemory::new(alloc_size, &LEDGER))),
+            copied: std::sync::atomic::AtomicBool::new(false),
+            held_in: AtomicU64::new(0),
         });
-        self.note_key(console_va);
         {
             let mut map = self.as_map.write().unwrap_or_else(|e| e.into_inner());
+            self.note_key(console_va);
             map.insert(console_va, entry.clone());
         }
         if kind == AsKind::Blas {
@@ -2663,8 +2729,8 @@ impl HwRtManager {
         };
         list.keep(&entry.buffer);
         let ret = (entry.gpu_va, entry.icount);
-        self.note_key(key.0);
         let mut cache = self.decoded_ibs.write().unwrap_or_else(|e| e.into_inner());
+        self.note_key(key.0);
         cache.insert(key, entry);
         STATS[9].fetch_add(1, Ordering::Relaxed);
         Some(ret)
@@ -3050,11 +3116,11 @@ impl HwRtManager {
     fn blas_work(&self, list: &HostList, bound: &mut bool, new: Vec<OwnedBuild>) {
         let mut go: Vec<(OwnedBuild, BlasJob, u64)> = Vec::new();
         let frame = crate::frame::current();
-        for b in new.iter().filter(|b| b.dest_va != 0 && !b.is_tlas) {
-            self.note_key(b.dest_va);
-        }
         let moved = {
             let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+            for b in new.iter().filter(|b| b.dest_va != 0 && !b.is_tlas) {
+                self.note_key(b.dest_va);
+            }
             let BlasQueue { budget, waiting } = &mut *q;
             let mut moved = false;
             if let Some((given, deferred)) = budget.roll(frame) {
@@ -3069,6 +3135,8 @@ impl HwRtManager {
                 let wanted = self.lru.lock().unwrap_or_else(|e| e.into_inner()).take_wanted();
                 for (key, recipe) in wanted {
                     LRU[3].fetch_add(1, Ordering::Relaxed);
+                    // (`forget_range` may be between the queue and the LRU.)
+                    self.note_key(key);
                     let (job, bytes) = (self.job_of(&recipe), input_bytes(&recipe));
                     moved |= waiting.push(key, recipe, job, bytes);
                 }
@@ -3516,8 +3584,9 @@ impl HwRtManager {
                             .unwrap_or(0)
                     };
                     if !b.is_rehydrate {
+                        let mut seen = self.validated_ibs.write().unwrap_or_else(|e| e.into_inner());
                         self.note_key(index_buffer);
-                        self.validated_ibs.write().unwrap_or_else(|e| e.into_inner()).insert(ib_key, m);
+                        seen.insert(ib_key, m);
                     }
                     Some(m)
                 } else {
@@ -3565,6 +3634,7 @@ impl HwRtManager {
                 let dst = self.work(list, work, u64::from(tris) * 12)?;
                 #[cfg(feature = "diagnostics")]
                 list.note_op(|| format!("hardware RT: index clamp, {tris} triangles, {eff_vc} vertices"));
+                self.writes_visible(list4, work);
                 self.sanitize(list4, &self.clamp_ib_pso, host_ib, dst, tris, eff_vc, u32::from(isize == 4));
                 *bound = true;
                 SANITY[0].fetch_add(1, Ordering::Relaxed);
@@ -3589,6 +3659,7 @@ impl HwRtManager {
             let components = if vfmt == DXGI_FORMAT_R32G32B32_FLOAT { 3 } else { 2 };
             #[cfg(feature = "diagnostics")]
             list.note_op(|| format!("hardware RT: vertex copy, {vcount_eff} vertices"));
+            self.writes_visible(list4, work);
             self.sanitize(list4, &self.copy_vb_pso, host_vb, dst, vcount_eff, vstride as u32, components);
             *bound = true;
             SANITY[1].fetch_add(1, Ordering::Relaxed);
@@ -3671,10 +3742,21 @@ impl HwRtManager {
             let allow_update =
                 (flags.0 & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0) != 0;
 
+            // What can fail comes first, then the commands: a build given up
+            // leaves no piece in another state, nor a table without its TLAS.
+            struct Instances {
+                src_aligned: u64,
+                src_bias: u32,
+                dst: ID3D12Resource,
+                dst_va: u64,
+                cap: u32,
+                used_buf: ID3D12Resource,
+                used_va: u64,
+                readback: ID3D12Resource,
+                rb_bucket: u64,
+            }
             let n = b.num_descs;
-            let mut host_inst_va = 0u64;
-            let mut dst_inst_used: Option<ID3D12Resource> = None;
-            if n > 0 && b.instance_descs_va != 0 {
+            let instances = if n > 0 && b.instance_descs_va != 0 {
                 let ibytes = u64::from(n) * 64;
                 let Some(src_shadow) = crate::shadow::find(b.instance_descs_va, ibytes) else {
                     tracing::warn!(
@@ -3692,7 +3774,7 @@ impl HwRtManager {
 
                 // Instances of this build's own: another list's remap, or
                 // another execution of this one in flight, never writes them.
-                let Some((dst_inst_buf, _)) = self.lease(list, ibytes) else {
+                let Some((dst, dst_va)) = self.lease(list, ibytes) else {
                     return;
                 };
                 // Snapshot-at-submit hash table of all currently live BLAS mappings!
@@ -3702,19 +3784,60 @@ impl HwRtManager {
                     + self.lru.lock().unwrap_or_else(|e| e.into_inner()).evicted.len()
                     + self.as_map.read().unwrap_or_else(|e| e.into_inner()).len();
                 let cap = ((approx_blas + 1024) * 2).next_power_of_two().max(4096) as u32;
-                let table_bytes = u64::from(cap) * 16;
-                let tlas_va = b.dest_va;
                 // The marks of the BLASes its instances name (#3706): a
                 // word per slot, copied back, read when the list is reset.
-                let Some((used_buf, used_va)) = self.lease(list, u64::from(cap) * 4) else {
+                let Some((used_buf, used_va)) = self.lease_of(LeaseKind::Marks, list, u64::from(cap) * 4) else {
                     return;
                 };
                 let Some((readback, rb_bucket)) = self.readback(u64::from(cap) * 4) else {
                     return;
                 };
+                Some(Instances { src_aligned, src_bias, dst, dst_va, cap, used_buf, used_va, readback, rb_bucket })
+            } else {
+                None
+            };
+
+            let mut inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
+                Type: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL,
+                Flags: flags,
+                NumDescs: if instances.is_some() { n } else { 0 },
+                DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
+                Anonymous: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0 {
+                    InstanceDescs: instances.as_ref().map_or(0, |i| i.dst_va),
+                },
+            };
+            let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
+            // SAFETY: valid inputs and out pointer.
+            unsafe { self.device5.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+            let Some((_, scratch_va)) = self.lease(list, info.ScratchDataSizeInBytes) else {
+                return;
+            };
+            let Some(dest_as) = self.alloc_or_reuse_as(
+                b.dest_va,
+                AsKind::Tlas,
+                info.ResultDataMaxSizeInBytes,
+                allow_update,
+                flags.0,
+                0,
+                Vec::new(),
+                inputs.NumDescs,
+                false,
+            ) else {
+                return;
+            };
+            list.keep(&dest_as.buffer);
+
+            // The table is given at submission, to this very structure
+            // whatever the map holds at its address by then; the list holds
+            // it until its reset.
+            let mut dst_inst_used: Option<ID3D12Resource> = None;
+            let mut table = None;
+            if let Some(i) = &instances {
+                let cap = i.cap;
                 let given: Arc<Mutex<Option<Arc<BlasRefs>>>> = Arc::new(Mutex::new(None));
                 let given_fill = given.clone();
-                let Some(table_buf) = list.plane_upload(table_bytes, (0, 0), move |dst_ptr| {
+                let tlas = dest_as.clone();
+                let made = list.plane_upload(u64::from(cap) * 16, (0, 0), move |dst_ptr| {
                     let Some(mgr) = manager() else { return };
                     let t0 = std::time::Instant::now();
                     let refs = mgr.fill_blas_table(cap, dst_ptr as *mut [u64; 2]);
@@ -3722,22 +3845,26 @@ impl HwRtManager {
                     // The TLAS keeps the BLASes the table names until its
                     // next build (those its builds in flight name are
                     // retired, past them).
-                    let tlas = {
-                        let map = mgr.as_map.read().unwrap_or_else(|e| e.into_inner());
-                        map.get(&tlas_va).filter(|e| e.kind == AsKind::Tlas).cloned()
-                    };
-                    let old = match &tlas {
-                        Some(tlas) => tlas.refs.lock().unwrap_or_else(|e| e.into_inner()).replace(refs),
-                        None => Some(refs),
-                    };
-                    drop(tlas);
+                    let old = tlas.refs.lock().unwrap_or_else(|e| e.into_inner()).replace(refs);
                     if let Some(old) = old {
                         retire(old);
                     }
                     STATS[13].fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
-                }) else {
-                    return;
-                };
+                });
+                match made {
+                    Some(buffer) => table = Some((buffer, given)),
+                    None => {
+                        // The structure may be new, and is found at its address
+                        // already: built empty (every ray misses), never left
+                        // unbuilt.
+                        tracing::warn!(n, cap, "hwrt: no memory for a TLAS's table; built without instances");
+                        inputs.NumDescs = 0;
+                        inputs.Anonymous.InstanceDescs = 0;
+                    }
+                }
+            }
+            if let (Some(i), Some((table_buf, given))) = (instances, table) {
+                let Instances { src_aligned, src_bias, dst: dst_inst_buf, cap, used_buf, used_va, readback, rb_bucket, .. } = i;
                 list.keep(&table_buf);
                 let stamp = self.lru.lock().unwrap_or_else(|e| e.into_inner()).submit(crate::frame::current());
                 list.keep(&readback);
@@ -3791,41 +3918,10 @@ impl HwRtManager {
                         D3D12_RESOURCE_STATE_COPY_SOURCE,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                     )]);
-                    host_inst_va = dst_inst_buf.GetGPUVirtualAddress();
                 }
                 *bound = true;
                 dst_inst_used = Some(dst_inst_buf);
             }
-
-            let inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
-                Type: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL,
-                Flags: flags,
-                NumDescs: if host_inst_va != 0 { n } else { 0 },
-                DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
-                Anonymous: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0 {
-                    InstanceDescs: host_inst_va,
-                },
-            };
-            let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-            // SAFETY: valid inputs and out pointer.
-            unsafe { self.device5.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
-            let Some((_, scratch_va)) = self.lease(list, info.ScratchDataSizeInBytes) else {
-                return;
-            };
-            let Some(dest_as) = self.alloc_or_reuse_as(
-                b.dest_va,
-                AsKind::Tlas,
-                info.ResultDataMaxSizeInBytes,
-                allow_update,
-                flags.0,
-                0,
-                Vec::new(),
-                inputs.NumDescs,
-                false,
-            ) else {
-                return;
-            };
-            list.keep(&dest_as.buffer);
 
             // SAFETY: open list, live resources kept on list.
             unsafe {
@@ -3871,7 +3967,7 @@ impl HwRtManager {
                         // Zero-stall read of the previously completed snapshot,
                         // then queue a fresh GPU copy of `pool.stats` for the next log.
                         // SAFETY: persistently mapped 256-byte readback buffer.
-                        let words = unsafe { std::slice::from_raw_parts(ptr, 4) };
+                        let words: [u32; 4] = std::array::from_fn(|i| unsafe { ptr.add(i).read_volatile() });
                         let matched = words[0];
                         let missed = words[1];
                         let miss_va = u64::from(words[2]) | (u64::from(words[3]) << 32);
@@ -4040,11 +4136,12 @@ impl HwRtManager {
             return;
         }
         let mut is_blas = false;
-        self.note_key(dest);
         {
             let mut map = self.as_map.write().unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = map.get(&src).cloned() {
+                self.note_key(dest);
                 is_blas = existing.kind == AsKind::Blas;
+                existing.copied.store(true, Ordering::Relaxed);
                 // Zero-overhead Arc copy; `alloc_or_reuse_as` checks `Arc::strong_count`
                 // so a future build/update at `src` allocates a fresh buffer without
                 // mutating `dest`!
@@ -4056,7 +4153,9 @@ impl HwRtManager {
             self.as_map_version.fetch_add(1, Ordering::Release);
         }
         if is_blas {
-            self.lru.lock().unwrap_or_else(|e| e.into_inner()).copied(dest, src, crate::frame::current());
+            let mut lru = self.lru.lock().unwrap_or_else(|e| e.into_inner());
+            self.note_key(dest);
+            lru.copied(dest, src, crate::frame::current());
         }
     }
 }
@@ -4092,13 +4191,15 @@ pub fn prebuild_info(
     if out.is_null() {
         return;
     }
+    // (The title's memory: no reference to it, whatever its alignment.)
     // SAFETY: checked non-null out pointer.
-    let out = unsafe { &mut *out };
-    *out = XboxPrebuildInfo {
-        result_data_max_size: 256,
-        scratch_data_size: 256,
-        update_scratch_data_size: 256,
-    };
+    unsafe {
+        out.write_unaligned(XboxPrebuildInfo {
+            result_data_max_size: 256,
+            scratch_data_size: 256,
+            update_scratch_data_size: 256,
+        });
+    }
     if inputs.is_null() {
         return;
     }
@@ -4211,15 +4312,17 @@ pub fn prebuild_info(
     // SAFETY: valid inputs and out pointer.
     unsafe { mgr.device5.GetRaytracingAccelerationStructurePrebuildInfo(&host_inputs, &mut info) };
     // Return aligned sizes; keep title scratch tiny since host manages its own VRAM scratch.
-    out.result_data_max_size = told_size(info.ResultDataMaxSizeInBytes);
-    out.scratch_data_size = 256;
-    out.update_scratch_data_size = 256;
+    let told = told_size(info.ResultDataMaxSizeInBytes);
+    // SAFETY: checked non-null out pointer.
+    unsafe {
+        out.write_unaligned(XboxPrebuildInfo {
+            result_data_max_size: told,
+            scratch_data_size: 256,
+            update_scratch_data_size: 256,
+        });
+    }
     #[cfg(feature = "diagnostics")]
-    note_answer(
-        "prebuild",
-        Some(shape_key(&inp)),
-        [out.result_data_max_size, out.scratch_data_size, out.update_scratch_data_size],
-    );
+    note_answer("prebuild", Some(shape_key(&inp)), [told, 256, 256]);
 }
 
 /// Diagnostics (#3706): what the size of a structure follows from (its kind,
@@ -4451,18 +4554,27 @@ pub(crate) fn execute_op(list: &HostList, op: HwRtOp) -> bool {
     bound
 }
 
-/// Returns the host DXR TLAS GPU VA for `console_tlas_va` (keeping its buffer
-/// alive on `list`), or the valid empty dummy TLAS if not built yet.
+/// Returns the host DXR TLAS GPU VA for `console_tlas_va` (keeping its buffer,
+/// and the BLASes it names when the list runs, alive on `list`: another TLAS
+/// may take its place meanwhile), or the valid empty dummy TLAS if not built yet.
 pub(crate) fn tlas_gpu_va(list: &HostList, console_tlas_va: u64) -> u64 {
     let Some(mgr) = manager() else { return 0 };
     if console_tlas_va != 0 {
-        let map = mgr.as_map.read().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = map.get(&console_tlas_va)
-            && entry.kind == AsKind::Tlas
-        {
+        let entry = {
+            let map = mgr.as_map.read().unwrap_or_else(|e| e.into_inner());
+            map.get(&console_tlas_va).filter(|e| e.kind == AsKind::Tlas).cloned()
+        };
+        if let Some(entry) = entry {
             STATS[6].fetch_add(1, Ordering::Relaxed);
             list.keep(&entry.buffer);
-            return entry.gpu_va;
+            let gpu_va = entry.gpu_va;
+            // Once a recording, or a little more often: an epoch is one
+            // list's alone, and it has another one after its reset.
+            let epoch = list.epoch();
+            if entry.held_in.swap(epoch, Ordering::Relaxed) != epoch {
+                list.hold(Box::new(entry));
+            }
+            return gpu_va;
         }
         STATS[7].fetch_add(1, Ordering::Relaxed);
     }
@@ -5056,7 +5168,7 @@ mod tests {
             let pool = mgr.pool.lock().unwrap();
             let (_, words) = pool.stats_rb.as_ref().expect("the counts' read-back");
             // SAFETY: the persistently mapped 256-byte read-back buffer.
-            unsafe { std::slice::from_raw_parts(*words, 5).to_vec() }
+            std::array::from_fn::<u32, 5, _>(|i| unsafe { words.add(i).read_volatile() })
         };
         assert_eq!([counts[0], counts[1], counts[4]], [1, 1, 1], "found, missing, not built yet");
         assert_eq!(u64::from(counts[2]) | u64::from(counts[3]) << 32, UNKNOWN, "the first missing one");
@@ -5075,6 +5187,7 @@ mod tests {
         list.reset();
         assert!(mgr.lru.lock().unwrap().wanted.contains(&EVICTED), "named while evicted");
         assert!(mgr.leases.lock().unwrap().free_bytes > 0, "the leases came back at the reset");
+        assert!(mgr.marks.lock().unwrap().free_bytes > 0, "and the marks, to their own pool");
         execute_op(&list, HwRtOp::Copy { dest: COPY, src: BLAS, mode: 0 });
         assert!(mgr.as_map.read().unwrap().contains_key(&COPY));
         // The title frees the memory the structures are keyed in.
@@ -5089,6 +5202,102 @@ mod tests {
         list.reset();
         list.close();
         alive(host);
+    }
+
+    /// The marks' pieces and the others never change places: what a mark's
+    /// piece holds is older stamps alone.
+    #[test]
+    fn the_marks_have_pieces_of_their_own() {
+        use super::{LeaseKind, manager};
+        use windows::core::Interface;
+        let (Some(host), Some(mgr)) = (crate::host::host(), manager()) else { return };
+        // (A size no other test takes.)
+        const BYTES: u64 = 8 << 20;
+        let list = host.new_list().unwrap();
+        let (mark, _) = mgr.lease_of(LeaseKind::Marks, &list, BYTES).unwrap();
+        let (work, _) = mgr.lease(&list, BYTES).unwrap();
+        list.close();
+        host.execute(&[&list]);
+        list.reset();
+        let among = |kind: LeaseKind, b: &super::ID3D12Resource| {
+            mgr.pool_of(kind).lock().unwrap().free.iter().any(|(_, f)| f.as_raw() == b.as_raw())
+        };
+        assert!(among(LeaseKind::Marks, &mark) && !among(LeaseKind::Work, &mark));
+        assert!(among(LeaseKind::Work, &work) && !among(LeaseKind::Marks, &work));
+        let (again, _) = mgr.lease_of(LeaseKind::Marks, &list, BYTES).unwrap();
+        assert_eq!(again.as_raw(), mark.as_raw(), "used again by the next TLAS");
+        list.close();
+        host.execute(&[&list]);
+        list.reset();
+        list.close();
+        alive(host);
+    }
+
+    /// A list that traces a TLAS holds it, and the BLASes it names, until its
+    /// reset, also when another took its place meanwhile; held, it is built
+    /// again in place all the same, but not once a copy shares it.
+    #[test]
+    fn a_tlas_is_held_by_the_lists_that_trace_it_and_rebuilt_in_place() {
+        use super::{AsKind, BlasMemory, BlasRefs, Ledger, manager, tlas_gpu_va};
+        use std::sync::Arc;
+        let (Some(host), Some(mgr)) = (crate::host::host(), manager()) else { return };
+        const TLAS: u64 = 0x7700_0200_0000;
+        const COPY: u64 = 0x7700_0200_1000;
+        let alloc = || mgr.alloc_or_reuse_as(TLAS, AsKind::Tlas, 4096, false, 0, 0, Vec::new(), 0, false).unwrap();
+        let ledger: &'static Ledger = Box::leak(Box::default());
+        let first = alloc();
+        *first.refs.lock().unwrap() = Some(Arc::new(BlasRefs {
+            memory: vec![Arc::new(BlasMemory::new(100, ledger))],
+            ..Default::default()
+        }));
+        let list = host.new_list().unwrap();
+        assert_eq!(tlas_gpu_va(&list, TLAS), first.gpu_va);
+        assert_eq!(tlas_gpu_va(&list, TLAS), first.gpu_va);
+        assert_eq!(Arc::strong_count(&first), 3, "the map's, this one, and the list's one");
+        assert!(Arc::ptr_eq(&alloc(), &first), "built in place while held");
+        mgr.execute_copy(COPY, TLAS, 0);
+        let second = alloc();
+        assert!(!Arc::ptr_eq(&second, &first), "a copy shares it");
+        super::forget_range(mgr, COPY, COPY + 1);
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        assert!(weak.upgrade().is_some(), "the list holds the one replaced");
+        assert_eq!(ledger.freed.load(std::sync::atomic::Ordering::Relaxed), 0, "and its BLASes");
+        list.close();
+        host.execute(&[&list]);
+        list.reset();
+        assert!(weak.upgrade().is_none(), "until its reset");
+        // (The next recording holds what is there then.)
+        assert_eq!(tlas_gpu_va(&list, TLAS), second.gpu_va);
+        assert_eq!(Arc::strong_count(&second), 3);
+        super::forget_range(mgr, TLAS, TLAS + 1);
+        list.close();
+        host.execute(&[&list]);
+        list.reset();
+        list.close();
+        alive(host);
+    }
+
+    /// A key is noted with what it names, under the book's lock: never while
+    /// the book may still be looked through without it.
+    #[test]
+    fn a_key_is_noted_under_its_books_lock() {
+        use super::{AsKind, manager};
+        let (Some(_), Some(mgr)) = (crate::host::host(), manager()) else { return };
+        const AT: u64 = 0x7700_0300_0000;
+        let noted = || mgr.keyed.lock().unwrap().contains(&AT);
+        std::thread::scope(|s| {
+            let map = mgr.as_map.write().unwrap();
+            let maker =
+                s.spawn(|| mgr.alloc_or_reuse_as(AT, AsKind::Tlas, 4096, false, 0, 0, Vec::new(), 0, true).is_some());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!noted(), "noted before its book's lock");
+            drop(map);
+            assert!(maker.join().unwrap());
+        });
+        assert!(noted() && mgr.as_map.read().unwrap().contains_key(&AT));
+        super::forget_range(mgr, AT, AT + 1);
+        assert!(!noted() && !mgr.as_map.read().unwrap().contains_key(&AT));
     }
 
     /// `clamp_ib` and `copy_vb` on the card against [`sane_triangle`] and
